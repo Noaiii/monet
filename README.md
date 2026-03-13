@@ -142,8 +142,12 @@ Interactive commands:
 - `list_files`
 - `read_file`
 - `search_text`
+- `git_status`
+- `git_diff`
 - `apply_patch`
 - `run_command` when `-allow-shell` is enabled
+
+`git_status` and `git_diff` are read-only and stay scoped to the current workspace path.
 
 ## Patch Format
 

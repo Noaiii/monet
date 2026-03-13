@@ -223,6 +223,8 @@ Current tools:
 - `list_files`
 - `read_file`
 - `search_text`
+- `git_status`
+- `git_diff`
 - `apply_patch`
 - `run_command`
 
@@ -290,6 +292,20 @@ Current behavior:
 - output is truncated to a fixed maximum size
 
 This is useful for build, test, and inspection loops, but it is not yet approval-gated.
+
+## Git Inspection Model
+
+Location: `internal/tools/git.go`
+
+`git_status` and `git_diff` provide read-only Git inspection for the current workspace.
+
+Current behavior:
+
+- both commands execute `git` in the workspace root
+- both commands can be limited to a file or subdirectory inside the workspace
+- `git_diff` supports staged and unstaged views
+- Git output is truncated to avoid blowing up context
+- non-repository workspaces return a clear error
 
 ## Request and Message Flow
 

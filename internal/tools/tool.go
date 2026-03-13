@@ -17,6 +17,8 @@ func Default(rootDir string, allowShell bool) []Tool {
 		NewListFilesTool(rootDir),
 		NewReadFileTool(rootDir),
 		NewSearchTextTool(rootDir),
+		NewGitStatusTool(rootDir),
+		NewGitDiffTool(rootDir),
 		NewApplyPatchTool(rootDir),
 		NewRunCommandTool(rootDir, allowShell),
 	}
