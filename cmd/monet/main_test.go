@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"monet/internal/agent"
 	"monet/internal/i18n"
@@ -98,7 +99,7 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, messages, bufio.NewReader(input), &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, messages, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, messages, bufio.NewReader(input), &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, messages, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -177,6 +178,44 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 	}
 }
 
+func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	client := &stubClient{
+		delay: 350 * time.Millisecond,
+		responses: []llm.Response{
+			{Content: "收到"},
+		},
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"慢一点",
+		"/exit",
+	))
+
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, messages, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), messages.WaitingForResponse()) {
+		t.Fatalf("missing waiting notice: %s", stdout.String())
+	}
+}
+
 func TestLoadNamedSkillsDeduplicates(t *testing.T) {
 	root := t.TempDir()
 	mustWriteSkillFile(t, root, "backend-review", "# Backend Review\n\nReview backend changes carefully.")
@@ -191,12 +230,16 @@ func TestLoadNamedSkillsDeduplicates(t *testing.T) {
 }
 
 type stubClient struct {
+	delay     time.Duration
 	responses []llm.Response
 	requests  []llm.Request
 }
 
 func (c *stubClient) Create(_ context.Context, req llm.Request) (llm.Response, error) {
 	c.requests = append(c.requests, req)
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
 	if len(c.responses) == 0 {
 		return llm.Response{}, nil
 	}

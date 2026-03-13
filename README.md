@@ -61,6 +61,7 @@ If `-prompt` is omitted and there is no positional prompt argument, `monet` beha
 
 - when stdin is a terminal, it enters interactive mode
 - when stdin is piped, it reads the piped content as a one-shot prompt
+- in interactive mode, Monet prints a waiting notice if the model response is slow
 
 Useful flags:
 
@@ -70,6 +71,7 @@ Useful flags:
 - `-lang`: output language for CLI prompts and default answer preference. Supported values: `zh`, `en`.
 - `-model`: model name. Defaults to `gpt-4.1-mini`.
 - `-base-url`: OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`.
+- `-request-timeout-sec`: provider HTTP timeout in seconds. Defaults to 300.
 - `-auto-approve`: automatically approve edit and shell actions.
 - `-allow-shell`: allow the model to execute shell commands in the workspace.
 - `-max-history-messages`: keep only the most recent messages and compact older history into a session summary.
@@ -93,6 +95,8 @@ echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https:
 
 - `-lang zh`
 - `-lang en`
+
+If `-lang` is not set, Monet falls back to `MONET_LANG`. When that is also unset, it defaults from the local terminal locale when it looks Chinese, otherwise English.
 
 This currently affects:
 

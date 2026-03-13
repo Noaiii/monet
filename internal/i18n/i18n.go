@@ -164,6 +164,13 @@ func (m Messages) ApprovalDenied(toolName string) string {
 	return fmt.Sprintf("approval denied for %s", toolName)
 }
 
+func (m Messages) WaitingForResponse() string {
+	if m.Language == "zh" {
+		return "正在等待模型响应..."
+	}
+	return "Waiting for the model response..."
+}
+
 func normalize(language string) string {
 	language = strings.TrimSpace(strings.ToLower(language))
 	switch {

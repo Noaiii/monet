@@ -20,15 +20,19 @@ type Client struct {
 	httpClient *http.Client
 }
 
-const defaultRequestTimeout = 90 * time.Second
+const defaultRequestTimeout = 5 * time.Minute
 
-func NewClient(baseURL, apiKey, model string) *Client {
+func NewClient(baseURL, apiKey, model string, requestTimeout time.Duration) *Client {
+	if requestTimeout <= 0 {
+		requestTimeout = defaultRequestTimeout
+	}
+
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  strings.TrimSpace(apiKey),
 		model:   strings.TrimSpace(model),
 		httpClient: &http.Client{
-			Timeout: defaultRequestTimeout,
+			Timeout: requestTimeout,
 		},
 	}
 }

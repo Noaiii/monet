@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"monet/internal/agent"
 	"monet/internal/config"
@@ -41,6 +42,7 @@ func run() error {
 		apiKey      = flag.String("api-key", env.APIKey, "API key (or use OPENAI_API_KEY)")
 		autoApprove = flag.Bool("auto-approve", false, "automatically approve edit and shell actions")
 		allowShell  = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
+		reqTimeout  = flag.Int("request-timeout-sec", env.RequestTimeoutSec, "HTTP request timeout in seconds for provider calls")
 		maxHistory  = flag.Int("max-history-messages", 12, "maximum recent messages to keep before compacting older history")
 		maxSteps    = flag.Int("max-steps", 8, "maximum tool-call rounds")
 	)
@@ -65,7 +67,7 @@ func run() error {
 		return err
 	}
 
-	client := openai.NewClient(*baseURL, *apiKey, *model)
+	client := openai.NewClient(*baseURL, *apiKey, *model, time.Duration(*reqTimeout)*time.Second)
 	agentTools := tools.Default(workspaceRoot, *allowShell)
 	stdinIsTerminal := isTerminal(os.Stdin)
 	runner := agent.New(agent.Config{
@@ -90,7 +92,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, messages, stdinReader, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, messages, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := runner.NewSession()
 		applySkillsToSession(session, loadedSkills)
@@ -157,8 +159,9 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, messages i18n.Messages, reader *bufio.Reader, out io.Writer, errOut io.Writer) error {
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, messages i18n.Messages, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
 	state := newInteractiveState(runner, skillStore, initialSkills, messages)
+	lineInput := newLineInput(reader, inputFile, stdinIsTerminal)
 
 	printInteractiveBanner(out, messages, state.activeSkillNames())
 
@@ -167,8 +170,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			return nil
 		}
 
-		fmt.Fprint(out, "monet> ")
-		line, err := readLine(reader)
+		line, err := lineInput.ReadLine("monet> ", out)
 		if err == io.EOF {
 			fmt.Fprintln(out)
 			return nil
@@ -203,7 +205,9 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			continue
 		}
 
+		stopWaiting := startWaitingNotice(out, messages)
 		result, err := state.session.RunTurn(ctx, input)
+		stopWaiting()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -228,6 +232,25 @@ func readLine(reader *bufio.Reader) (string, error) {
 		return "", err
 	}
 	return line, nil
+}
+
+func startWaitingNotice(out io.Writer, messages i18n.Messages) func() {
+	done := make(chan struct{})
+
+	go func() {
+		timer := time.NewTimer(300 * time.Millisecond)
+		defer timer.Stop()
+
+		select {
+		case <-timer.C:
+			fmt.Fprintln(out, messages.WaitingForResponse())
+		case <-done:
+		}
+	}()
+
+	return func() {
+		close(done)
+	}
 }
 
 func printInteractiveBanner(out io.Writer, messages i18n.Messages, activeSkills []string) {
