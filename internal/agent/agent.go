@@ -13,22 +13,24 @@ import (
 )
 
 type Config struct {
-	RootDir            string
-	MaxSteps           int
-	MaxHistoryMessages int
-	Client             llm.Client
-	Tools              []tools.Tool
-	ApproverFactory    policy.Factory
+	RootDir                   string
+	MaxSteps                  int
+	MaxHistoryMessages        int
+	OutputLanguageInstruction string
+	Client                    llm.Client
+	Tools                     []tools.Tool
+	ApproverFactory           policy.Factory
 }
 
 type Agent struct {
-	rootDir         string
-	maxSteps        int
-	contextManager  *contextmgr.Manager
-	client          llm.Client
-	tools           map[string]tools.Tool
-	toolDefs        []llm.ToolDef
-	approverFactory policy.Factory
+	rootDir                   string
+	maxSteps                  int
+	contextManager            *contextmgr.Manager
+	outputLanguageInstruction string
+	client                    llm.Client
+	tools                     map[string]tools.Tool
+	toolDefs                  []llm.ToolDef
+	approverFactory           policy.Factory
 }
 
 func New(cfg Config) *Agent {
@@ -47,13 +49,14 @@ func New(cfg Config) *Agent {
 	}
 
 	return &Agent{
-		rootDir:         cfg.RootDir,
-		maxSteps:        maxSteps,
-		contextManager:  contextmgr.New(cfg.MaxHistoryMessages),
-		client:          cfg.Client,
-		tools:           toolMap,
-		toolDefs:        toolDefs,
-		approverFactory: cfg.ApproverFactory,
+		rootDir:                   cfg.RootDir,
+		maxSteps:                  maxSteps,
+		contextManager:            contextmgr.New(cfg.MaxHistoryMessages),
+		outputLanguageInstruction: strings.TrimSpace(cfg.OutputLanguageInstruction),
+		client:                    cfg.Client,
+		tools:                     toolMap,
+		toolDefs:                  toolDefs,
+		approverFactory:           cfg.ApproverFactory,
 	}
 }
 
@@ -270,7 +273,7 @@ func (a *Agent) newApprover() policy.Approver {
 }
 
 func (a *Agent) systemPrompt() string {
-	return fmt.Sprintf(
+	base := fmt.Sprintf(
 		"You are Monet, a local coding agent operating inside workspace root %q.\n"+
 			"Use tools when necessary. Prefer inspecting files before editing them.\n"+
 			"Use apply_patch for code changes and keep each hunk small with enough context to be unique.\n"+
@@ -278,4 +281,8 @@ func (a *Agent) systemPrompt() string {
 			"When you have enough information, answer the user directly.",
 		a.rootDir,
 	)
+	if a.outputLanguageInstruction == "" {
+		return base
+	}
+	return base + "\n" + a.outputLanguageInstruction
 }

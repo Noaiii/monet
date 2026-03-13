@@ -5,26 +5,40 @@ import (
 	"bytes"
 	"context"
 	"testing"
+
+	"monet/internal/i18n"
 )
 
 func TestCLIApproverAutoApprove(t *testing.T) {
-	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, true)
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, true, messages)
 	if err := approver.Approve(context.Background(), Request{ToolName: "apply_patch"}); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 }
 
 func TestCLIApproverRejectsNonInteractiveMutation(t *testing.T) {
-	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, false)
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, false, messages)
 	if err := approver.Approve(context.Background(), Request{ToolName: "apply_patch"}); err == nil {
 		t.Fatal("expected approval error")
 	}
 }
 
 func TestCLIApproverAllowsAndRemembersByTool(t *testing.T) {
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
 	input := bytes.NewBufferString("a\n")
 	var output bytes.Buffer
-	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false)
+	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false, messages)
 
 	if err := approver.Approve(context.Background(), Request{
 		ToolName: "run_command",
@@ -42,9 +56,13 @@ func TestCLIApproverAllowsAndRemembersByTool(t *testing.T) {
 }
 
 func TestCLIApproverDenies(t *testing.T) {
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
 	input := bytes.NewBufferString("n\n")
 	var output bytes.Buffer
-	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false)
+	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false, messages)
 
 	if err := approver.Approve(context.Background(), Request{ToolName: "apply_patch"}); err == nil {
 		t.Fatal("expected deny error")

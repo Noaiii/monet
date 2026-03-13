@@ -28,6 +28,7 @@ cmd/monet            CLI entrypoint
 internal/agent       agent loop and orchestration
 internal/config      environment-backed configuration
 internal/contextmgr  session history compaction
+internal/i18n        zh/en language catalog
 internal/llm         provider types
 internal/llm/openai  OpenAI-compatible client
 internal/policy      approval policy and CLI approver
@@ -54,6 +55,7 @@ Useful flags:
 - `-root`: workspace root to operate in. Defaults to the current directory.
 - `-skills-dir`: skills directory. Defaults to `skills` under the workspace root.
 - `-skill`: activate a skill by name. Can be repeated or comma-separated.
+- `-lang`: output language for CLI prompts and default answer preference. Supported values: `zh`, `en`.
 - `-model`: model name. Defaults to `gpt-4.1-mini`.
 - `-base-url`: OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`.
 - `-auto-approve`: automatically approve edit and shell actions.
@@ -68,9 +70,23 @@ go run ./cmd/monet -prompt "List the main packages in this repo."
 go run ./cmd/monet -allow-shell -prompt "Run the test suite and fix the failing test."
 go run ./cmd/monet -root ../another-repo -prompt "Find all TODOs in the backend."
 go run ./cmd/monet -skill backend-review -prompt "Review the backend changes in this repo."
+go run ./cmd/monet -lang zh -prompt "总结这个仓库"
 echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ```
+
+## Language
+
+`monet` now supports bilingual user-facing output:
+
+- `-lang zh`
+- `-lang en`
+
+This currently affects:
+
+- CLI interactive text
+- approval prompts
+- default answer language preference injected into the agent system prompt
 
 ## Skills
 

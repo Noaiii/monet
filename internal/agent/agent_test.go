@@ -170,6 +170,19 @@ func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
 	}
 }
 
+func TestSystemPromptIncludesLanguageInstruction(t *testing.T) {
+	runner := New(Config{
+		RootDir:                   ".",
+		MaxSteps:                  4,
+		Client:                    &fakeClient{},
+		OutputLanguageInstruction: "Respond in Simplified Chinese.",
+	})
+
+	if got := runner.systemPrompt(); !strings.Contains(got, "Respond in Simplified Chinese.") {
+		t.Fatalf("missing language instruction: %s", got)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request

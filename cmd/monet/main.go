@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"monet/internal/agent"
 	"monet/internal/config"
+	"monet/internal/i18n"
 	openai "monet/internal/llm/openai"
 	"monet/internal/policy"
 	"monet/internal/skills"
@@ -32,6 +34,7 @@ func run() error {
 	var (
 		root        = flag.String("root", ".", "workspace root")
 		skillsDir   = flag.String("skills-dir", "skills", "skills directory, relative to the workspace root unless absolute")
+		language    = flag.String("lang", env.Language, "output language: zh or en")
 		prompt      = flag.String("prompt", "", "task prompt")
 		model       = flag.String("model", env.Model, "model name")
 		baseURL     = flag.String("base-url", env.BaseURL, "OpenAI-compatible API base URL")
@@ -57,18 +60,23 @@ func run() error {
 	}
 	skillRoot := resolveSkillsRoot(workspaceRoot, *skillsDir)
 	stdinReader := bufio.NewReader(os.Stdin)
+	messages, err := i18n.New(*language)
+	if err != nil {
+		return err
+	}
 
 	client := openai.NewClient(*baseURL, *apiKey, *model)
 	agentTools := tools.Default(workspaceRoot, *allowShell)
 	stdinIsTerminal := isTerminal(os.Stdin)
 	runner := agent.New(agent.Config{
-		RootDir:            workspaceRoot,
-		MaxSteps:           *maxSteps,
-		MaxHistoryMessages: *maxHistory,
-		Client:             client,
-		Tools:              agentTools,
+		RootDir:                   workspaceRoot,
+		MaxSteps:                  *maxSteps,
+		MaxHistoryMessages:        *maxHistory,
+		OutputLanguageInstruction: messages.AssistantLanguageInstruction(),
+		Client:                    client,
+		Tools:                     agentTools,
 		ApproverFactory: func() policy.Approver {
-			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove)
+			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove, messages)
 		},
 	})
 	skillStore := skills.NewStore(skillRoot)
@@ -82,7 +90,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, stdinReader, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, messages, stdinReader, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := runner.NewSession()
 		applySkillsToSession(session, loadedSkills)
@@ -149,10 +157,10 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, reader *bufio.Reader, out io.Writer, errOut io.Writer) error {
-	state := newInteractiveState(runner, skillStore, initialSkills)
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, messages i18n.Messages, reader *bufio.Reader, out io.Writer, errOut io.Writer) error {
+	state := newInteractiveState(runner, skillStore, initialSkills, messages)
 
-	printInteractiveBanner(out, state.activeSkillNames())
+	printInteractiveBanner(out, messages, state.activeSkillNames())
 
 	for {
 		if ctx.Err() != nil {
@@ -178,11 +186,11 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 		case "/exit", "/quit":
 			return nil
 		case "/help":
-			printInteractiveHelp(out)
+			printInteractiveHelp(out, messages)
 			continue
 		case "/clear":
 			state.resetSession()
-			fmt.Fprintln(out, "会话已清空。")
+			fmt.Fprintln(out, messages.SessionCleared())
 			continue
 		}
 
@@ -222,23 +230,19 @@ func readLine(reader *bufio.Reader) (string, error) {
 	return line, nil
 }
 
-func printInteractiveBanner(out io.Writer, activeSkills []string) {
-	fmt.Fprintln(out, "Monet 交互模式")
-	fmt.Fprintln(out, "输入问题后回车发送，/help 查看帮助，/clear 清空会话，/exit 退出。")
+func printInteractiveBanner(out io.Writer, messages i18n.Messages, activeSkills []string) {
+	fmt.Fprintln(out, messages.InteractiveTitle())
+	fmt.Fprintln(out, messages.InteractiveIntro())
 	if len(activeSkills) > 0 {
-		fmt.Fprintf(out, "当前已启用 skill: %s\n", strings.Join(activeSkills, ", "))
+		fmt.Fprintln(out, messages.ActiveSkills(activeSkills))
 	}
 	fmt.Fprintln(out)
 }
 
-func printInteractiveHelp(out io.Writer) {
-	fmt.Fprintln(out, "/help  查看帮助")
-	fmt.Fprintln(out, "/clear 清空当前会话历史")
-	fmt.Fprintln(out, "/skill list         列出可用 skills")
-	fmt.Fprintln(out, "/skill show         查看当前启用的 skills")
-	fmt.Fprintln(out, "/skill use <name>   启用一个 skill")
-	fmt.Fprintln(out, "/skill clear        清空当前启用的 skills")
-	fmt.Fprintln(out, "/exit  退出交互模式")
+func printInteractiveHelp(out io.Writer, messages i18n.Messages) {
+	for _, line := range messages.HelpLines() {
+		fmt.Fprintln(out, line)
+	}
 	fmt.Fprintln(out)
 }
 
@@ -248,14 +252,16 @@ type interactiveState struct {
 	skillStore      *skills.Store
 	activeSkills    map[string]skills.Skill
 	activeSkillList []string
+	messages        i18n.Messages
 }
 
-func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill) *interactiveState {
+func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, messages i18n.Messages) *interactiveState {
 	state := &interactiveState{
 		runner:       runner,
 		session:      runner.NewSession(),
 		skillStore:   skillStore,
 		activeSkills: make(map[string]skills.Skill),
+		messages:     messages,
 	}
 	for _, skill := range initialSkills {
 		state.activateSkill(skill)
@@ -309,7 +315,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, err
 
 	fields := strings.Fields(input)
 	if len(fields) < 2 {
-		return true, fmt.Errorf("skill command requires a subcommand: list, show, use, clear")
+		return true, errors.New(s.messages.SkillCommandUsageError())
 	}
 
 	switch fields[1] {
@@ -319,7 +325,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, err
 			return true, err
 		}
 		if len(all) == 0 {
-			fmt.Fprintln(out, "没有发现可用的 skill。")
+			fmt.Fprintln(out, s.messages.NoSkillsFound())
 			fmt.Fprintln(out)
 			return true, nil
 		}
@@ -335,21 +341,21 @@ func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, err
 	case "show":
 		active := s.activeSkillNames()
 		if len(active) == 0 {
-			fmt.Fprintln(out, "当前没有启用任何 skill。")
+			fmt.Fprintln(out, s.messages.NoActiveSkills())
 			fmt.Fprintln(out)
 			return true, nil
 		}
-		fmt.Fprintf(out, "当前启用的 skill: %s\n\n", strings.Join(active, ", "))
+		fmt.Fprintf(out, "%s\n\n", s.messages.ActiveSkills(active))
 		return true, nil
 	case "clear":
 		s.clearSkills()
 		s.syncSkillPrompt()
-		fmt.Fprintln(out, "已清空当前启用的 skills。")
+		fmt.Fprintln(out, s.messages.SkillsCleared())
 		fmt.Fprintln(out)
 		return true, nil
 	case "use":
 		if len(fields) < 3 {
-			return true, fmt.Errorf("usage: /skill use <name>")
+			return true, errors.New(s.messages.SkillUseUsage())
 		}
 		skill, err := s.skillStore.Load(fields[2])
 		if err != nil {
@@ -357,10 +363,10 @@ func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, err
 		}
 		s.activateSkill(skill)
 		s.syncSkillPrompt()
-		fmt.Fprintf(out, "已启用 skill: %s\n\n", skill.Name)
+		fmt.Fprintf(out, "%s\n\n", s.messages.SkillActivated(skill.Name))
 		return true, nil
 	default:
-		return true, fmt.Errorf("unknown skill subcommand %q", fields[1])
+		return true, errors.New(s.messages.UnknownSkillSubcommand(fields[1]))
 	}
 }
 

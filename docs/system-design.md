@@ -10,6 +10,7 @@
 - apply text patches to files in a workspace
 - load local skills and inject their instructions into the active session
 - route mutating actions through an approval policy
+- localize CLI and approval output in Chinese or English
 - optionally run shell commands inside that workspace
 
 The project is intentionally small and uses only the Go standard library.
@@ -58,6 +59,12 @@ The project is intentionally small and uses only the Go standard library.
   +--------------+
         |
         v
+  +--------------+
+  | I18N Layer   |
+  | internal/i18n
+  +--------------+
+        |
+        v
   +----------------+
   | Context Layer  |
   | internal/contextmgr
@@ -69,13 +76,14 @@ The main execution path is:
 1. The CLI parses flags and resolves the workspace root.
 2. The CLI chooses interactive mode, `-prompt` mode, or stdin pipeline mode.
 3. The CLI loads explicitly selected local skills from the skill store.
-4. The CLI creates a session-scoped approver based on terminal mode and flags.
-5. The runtime builds an LLM client and registers the available tools.
-6. The agent session sends a system prompt plus the current conversation to the model.
-7. The model either returns a final answer or a set of tool calls.
-8. Before running a risky tool, the session asks the approval policy for permission.
-9. Tool outputs are fed back into the conversation as `tool` messages.
-10. The loop continues until the model returns a final answer or the step limit is reached.
+4. The CLI resolves the active output language and message catalog.
+5. The CLI creates a session-scoped approver based on terminal mode and flags.
+6. The runtime builds an LLM client and registers the available tools.
+7. The agent session sends a system prompt plus the current conversation to the model.
+8. The model either returns a final answer or a set of tool calls.
+9. Before running a risky tool, the session asks the approval policy for permission.
+10. Tool outputs are fed back into the conversation as `tool` messages.
+11. The loop continues until the model returns a final answer or the step limit is reached.
 
 ## Component Breakdown
 
@@ -90,6 +98,7 @@ Responsibilities:
 - load API settings from environment variables
 - resolve the absolute workspace root
 - load and activate explicit skills
+- select the active UI language
 - create session-scoped approval behavior
 - create the agent runtime and start execution
 - connect process cancellation to `SIGINT`
@@ -148,6 +157,23 @@ Current behavior:
 - `run_command` requires approval
 - users can answer `y`, `n`, or `a` in interactive mode
 - `-auto-approve` bypasses the prompt layer
+
+### I18N Layer
+
+Location: `internal/i18n`
+
+Responsibilities:
+
+- normalize the requested output language
+- provide localized CLI and approval messages
+- provide the default answer-language instruction for the agent system prompt
+
+Current behavior:
+
+- supports `zh` and `en`
+- localizes interactive CLI text
+- localizes approval prompts
+- injects the preferred answer language into the agent system prompt
 
 ### Context Layer
 

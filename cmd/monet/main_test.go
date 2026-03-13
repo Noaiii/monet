@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"monet/internal/agent"
+	"monet/internal/i18n"
 	"monet/internal/llm"
 	"monet/internal/skills"
 )
@@ -70,6 +71,11 @@ func TestResolveInvocationMissing(t *testing.T) {
 }
 
 func TestRunInteractiveClearAndExit(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
 	client := &stubClient{
 		responses: []llm.Response{
 			{Content: "第一轮回复"},
@@ -92,7 +98,7 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		"/exit",
 	))
 
-	err := runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, bufio.NewReader(input), &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, messages, bufio.NewReader(input), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -124,6 +130,11 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 }
 
 func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
 	skillsRoot := t.TempDir()
 	mustWriteSkillFile(t, skillsRoot, "backend-review", "# Backend Review\n\nReview backend changes carefully.")
 
@@ -146,7 +157,7 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		"/exit",
 	))
 
-	err := runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, bufio.NewReader(input), &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, messages, bufio.NewReader(input), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}

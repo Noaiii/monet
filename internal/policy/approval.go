@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
+
+	"monet/internal/i18n"
 )
 
 type Approver interface {
@@ -26,15 +29,17 @@ type CLIApprover struct {
 	autoApprove    bool
 	interactive    bool
 	rememberByTool map[string]bool
+	messages       i18n.Messages
 }
 
-func NewCLIApprover(reader *bufio.Reader, out io.Writer, interactive bool, autoApprove bool) *CLIApprover {
+func NewCLIApprover(reader *bufio.Reader, out io.Writer, interactive bool, autoApprove bool, messages i18n.Messages) *CLIApprover {
 	return &CLIApprover{
 		reader:         reader,
 		out:            out,
 		autoApprove:    autoApprove,
 		interactive:    interactive,
 		rememberByTool: make(map[string]bool),
+		messages:       messages,
 	}
 }
 
@@ -52,13 +57,13 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 		return nil
 	}
 	if !a.interactive || a.reader == nil {
-		return fmt.Errorf("approval required for %s; rerun in interactive mode or pass -auto-approve", req.ToolName)
+		return errors.New(a.messages.ApprovalRequiredNonInteractive(req.ToolName))
 	}
 
 	for {
-		fmt.Fprintf(a.out, "Approve %s?\n", req.ToolName)
+		fmt.Fprintln(a.out, a.messages.ApproveTool(req.ToolName))
 		fmt.Fprintln(a.out, summarizeRequest(req))
-		fmt.Fprint(a.out, "[y]es / [n]o / [a]lways for this session: ")
+		fmt.Fprint(a.out, a.messages.ApproveOptions())
 
 		line, err := a.reader.ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -71,18 +76,18 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 			return nil
 		case "n", "no":
 			fmt.Fprintln(a.out)
-			return fmt.Errorf("approval denied for %s", req.ToolName)
+			return errors.New(a.messages.ApprovalDenied(req.ToolName))
 		case "a", "always":
 			a.rememberByTool[req.ToolName] = true
 			fmt.Fprintln(a.out)
 			return nil
 		case "":
 			if err == io.EOF {
-				return fmt.Errorf("approval denied for %s", req.ToolName)
+				return errors.New(a.messages.ApprovalDenied(req.ToolName))
 			}
 		}
 
-		fmt.Fprintln(a.out, "Please answer with y, n, or a.")
+		fmt.Fprintln(a.out, a.messages.ApprovalInputRetry())
 		fmt.Fprintln(a.out)
 	}
 }
