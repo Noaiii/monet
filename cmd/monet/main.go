@@ -14,6 +14,7 @@ import (
 	"monet/internal/agent"
 	"monet/internal/config"
 	openai "monet/internal/llm/openai"
+	"monet/internal/policy"
 	"monet/internal/skills"
 	"monet/internal/tools"
 )
@@ -29,14 +30,15 @@ func run() error {
 	env := config.Load()
 
 	var (
-		root       = flag.String("root", ".", "workspace root")
-		skillsDir  = flag.String("skills-dir", "skills", "skills directory, relative to the workspace root unless absolute")
-		prompt     = flag.String("prompt", "", "task prompt")
-		model      = flag.String("model", env.Model, "model name")
-		baseURL    = flag.String("base-url", env.BaseURL, "OpenAI-compatible API base URL")
-		apiKey     = flag.String("api-key", env.APIKey, "API key (or use OPENAI_API_KEY)")
-		allowShell = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
-		maxSteps   = flag.Int("max-steps", 8, "maximum tool-call rounds")
+		root        = flag.String("root", ".", "workspace root")
+		skillsDir   = flag.String("skills-dir", "skills", "skills directory, relative to the workspace root unless absolute")
+		prompt      = flag.String("prompt", "", "task prompt")
+		model       = flag.String("model", env.Model, "model name")
+		baseURL     = flag.String("base-url", env.BaseURL, "OpenAI-compatible API base URL")
+		apiKey      = flag.String("api-key", env.APIKey, "API key (or use OPENAI_API_KEY)")
+		autoApprove = flag.Bool("auto-approve", false, "automatically approve edit and shell actions")
+		allowShell  = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
+		maxSteps    = flag.Int("max-steps", 8, "maximum tool-call rounds")
 	)
 	var skillFlags stringListFlag
 	flag.Var(&skillFlags, "skill", "activate a skill by name; can be repeated or comma-separated")
@@ -53,14 +55,19 @@ func run() error {
 		return fmt.Errorf("resolve root: %w", err)
 	}
 	skillRoot := resolveSkillsRoot(workspaceRoot, *skillsDir)
+	stdinReader := bufio.NewReader(os.Stdin)
 
 	client := openai.NewClient(*baseURL, *apiKey, *model)
 	agentTools := tools.Default(workspaceRoot, *allowShell)
+	stdinIsTerminal := isTerminal(os.Stdin)
 	runner := agent.New(agent.Config{
 		RootDir:  workspaceRoot,
 		MaxSteps: *maxSteps,
 		Client:   client,
 		Tools:    agentTools,
+		ApproverFactory: func() policy.Approver {
+			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove)
+		},
 	})
 	skillStore := skills.NewStore(skillRoot)
 	loadedSkills, err := loadNamedSkills(skillStore, skillFlags)
@@ -73,7 +80,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, os.Stdin, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, stdinReader, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := runner.NewSession()
 		applySkillsToSession(session, loadedSkills)
@@ -140,10 +147,8 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, in io.Reader, out io.Writer, errOut io.Writer) error {
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, reader *bufio.Reader, out io.Writer, errOut io.Writer) error {
 	state := newInteractiveState(runner, skillStore, initialSkills)
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 1024), 1024*1024)
 
 	printInteractiveBanner(out, state.activeSkillNames())
 
@@ -153,15 +158,16 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 		}
 
 		fmt.Fprint(out, "monet> ")
-		if !scanner.Scan() {
-			if err := scanner.Err(); err != nil {
-				return fmt.Errorf("read interactive input: %w", err)
-			}
+		line, err := readLine(reader)
+		if err == io.EOF {
 			fmt.Fprintln(out)
 			return nil
 		}
+		if err != nil {
+			return fmt.Errorf("read interactive input: %w", err)
+		}
 
-		input := strings.TrimSpace(scanner.Text())
+		input := strings.TrimSpace(line)
 		if input == "" {
 			continue
 		}
@@ -201,6 +207,17 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			fmt.Fprintln(out)
 		}
 	}
+}
+
+func readLine(reader *bufio.Reader) (string, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		if err == io.EOF && line != "" {
+			return line, nil
+		}
+		return "", err
+	}
+	return line, nil
 }
 
 func printInteractiveBanner(out io.Writer, activeSkills []string) {

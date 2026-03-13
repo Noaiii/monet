@@ -29,6 +29,7 @@ internal/agent       agent loop and orchestration
 internal/config      environment-backed configuration
 internal/llm         provider types
 internal/llm/openai  OpenAI-compatible client
+internal/policy      approval policy and CLI approver
 internal/skills      local skill discovery and prompt building
 internal/tools       local tools for files, search, edits, shell
 ```
@@ -54,6 +55,7 @@ Useful flags:
 - `-skill`: activate a skill by name. Can be repeated or comma-separated.
 - `-model`: model name. Defaults to `gpt-4.1-mini`.
 - `-base-url`: OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`.
+- `-auto-approve`: automatically approve edit and shell actions.
 - `-allow-shell`: allow the model to execute shell commands in the workspace.
 - `-max-steps`: maximum tool-call rounds before the agent stops.
 
@@ -93,6 +95,14 @@ Interactive commands:
 - `/skill use <name>`
 - `/skill clear`
 
+## Approvals
+
+`apply_patch` and `run_command` now go through an approval layer.
+
+- In interactive mode, Monet will ask before executing them.
+- You can answer `y`, `n`, or `a` to always allow that tool for the current session.
+- In non-interactive mode, approval-required actions are rejected unless you pass `-auto-approve`.
+
 ## Current Tools
 
 - `list_files`
@@ -125,5 +135,5 @@ For updates, use hunks with lines prefixed by:
 
 ## Notes
 
-- This is an MVP. It does not yet include session checkpoints, approval flows, or context summarization.
+- This is still an MVP. It does not yet include session checkpoints or context summarization.
 - If you publish this module, you will likely want to replace the local module path in `go.mod`.

@@ -7,22 +7,25 @@ import (
 	"strings"
 
 	"monet/internal/llm"
+	"monet/internal/policy"
 	"monet/internal/tools"
 )
 
 type Config struct {
-	RootDir  string
-	MaxSteps int
-	Client   llm.Client
-	Tools    []tools.Tool
+	RootDir         string
+	MaxSteps        int
+	Client          llm.Client
+	Tools           []tools.Tool
+	ApproverFactory policy.Factory
 }
 
 type Agent struct {
-	rootDir  string
-	maxSteps int
-	client   llm.Client
-	tools    map[string]tools.Tool
-	toolDefs []llm.ToolDef
+	rootDir         string
+	maxSteps        int
+	client          llm.Client
+	tools           map[string]tools.Tool
+	toolDefs        []llm.ToolDef
+	approverFactory policy.Factory
 }
 
 func New(cfg Config) *Agent {
@@ -41,11 +44,12 @@ func New(cfg Config) *Agent {
 	}
 
 	return &Agent{
-		rootDir:  cfg.RootDir,
-		maxSteps: maxSteps,
-		client:   cfg.Client,
-		tools:    toolMap,
-		toolDefs: toolDefs,
+		rootDir:         cfg.RootDir,
+		maxSteps:        maxSteps,
+		client:          cfg.Client,
+		tools:           toolMap,
+		toolDefs:        toolDefs,
+		approverFactory: cfg.ApproverFactory,
 	}
 }
 
@@ -58,6 +62,7 @@ type Session struct {
 	messages            []llm.Message
 	systemAdditionOrder []string
 	systemAdditions     map[string]string
+	approver            policy.Approver
 }
 
 func (a *Agent) NewSession() *Session {
@@ -66,6 +71,7 @@ func (a *Agent) NewSession() *Session {
 		messages:            nil,
 		systemAdditionOrder: nil,
 		systemAdditions:     make(map[string]string),
+		approver:            a.newApprover(),
 	}
 }
 
@@ -86,7 +92,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 		Content: prompt,
 	})
 
-	result, nextMessages, err := s.agent.runWithMessages(ctx, messages, s.systemPrompt())
+	result, nextMessages, err := s.runWithMessages(ctx, messages, s.systemPrompt())
 	if err != nil {
 		return "", err
 	}
@@ -160,16 +166,16 @@ func (s *Session) removeSystemAdditionKey(target string) {
 	s.systemAdditionOrder = next
 }
 
-func (a *Agent) runWithMessages(ctx context.Context, messages []llm.Message, systemPrompt string) (string, []llm.Message, error) {
-	if a.client == nil {
+func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, systemPrompt string) (string, []llm.Message, error) {
+	if s.agent.client == nil {
 		return "", nil, fmt.Errorf("client is nil")
 	}
 
-	for step := 0; step < a.maxSteps; step++ {
-		resp, err := a.client.Create(ctx, llm.Request{
+	for step := 0; step < s.agent.maxSteps; step++ {
+		resp, err := s.agent.client.Create(ctx, llm.Request{
 			SystemPrompt: systemPrompt,
 			Messages:     messages,
-			Tools:        a.toolDefs,
+			Tools:        s.agent.toolDefs,
 		})
 		if err != nil {
 			return "", nil, err
@@ -196,16 +202,16 @@ func (a *Agent) runWithMessages(ctx context.Context, messages []llm.Message, sys
 			messages = append(messages, llm.Message{
 				Role:       "tool",
 				ToolCallID: call.ID,
-				Content:    a.executeTool(ctx, call),
+				Content:    s.executeTool(ctx, call),
 			})
 		}
 	}
 
-	return "", nil, fmt.Errorf("maximum step count exceeded (%d)", a.maxSteps)
+	return "", nil, fmt.Errorf("maximum step count exceeded (%d)", s.agent.maxSteps)
 }
 
-func (a *Agent) executeTool(ctx context.Context, call llm.ToolCall) string {
-	tool, ok := a.tools[call.Name]
+func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
+	tool, ok := s.agent.tools[call.Name]
 	if !ok {
 		return "ERROR: unknown tool " + call.Name
 	}
@@ -213,6 +219,15 @@ func (a *Agent) executeTool(ctx context.Context, call llm.ToolCall) string {
 	args := call.Arguments
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
+	}
+
+	if s.approver != nil {
+		if err := s.approver.Approve(ctx, policy.Request{
+			ToolName: call.Name,
+			Args:     args,
+		}); err != nil {
+			return "ERROR: " + err.Error()
+		}
 	}
 
 	out, err := tool.Call(ctx, args)
@@ -224,6 +239,13 @@ func (a *Agent) executeTool(ctx context.Context, call llm.ToolCall) string {
 	}
 
 	return out
+}
+
+func (a *Agent) newApprover() policy.Approver {
+	if a.approverFactory == nil {
+		return nil
+	}
+	return a.approverFactory()
 }
 
 func (a *Agent) systemPrompt() string {

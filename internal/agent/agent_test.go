@@ -2,9 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"monet/internal/llm"
+	"monet/internal/policy"
+	"monet/internal/tools"
 )
 
 func TestSessionKeepsHistoryAcrossTurns(t *testing.T) {
@@ -77,6 +81,56 @@ func TestSessionSystemAdditionIsIncluded(t *testing.T) {
 	}
 }
 
+func TestSessionApprovalDenialPreventsToolExecution(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:        "call-1",
+						Name:      "apply_patch",
+						Arguments: json.RawMessage(`{"patch":"*** Begin Patch\n*** Add File: hello.txt\n+hi\n*** End Patch"}`),
+					},
+				},
+			},
+			{Content: "done"},
+		},
+	}
+	tool := &fakeTool{name: "apply_patch"}
+	approver := &fakeApprover{err: fmt.Errorf("approval denied for apply_patch")}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+		Tools:    []tools.Tool{tool},
+		ApproverFactory: func() policy.Approver {
+			return approver
+		},
+	})
+
+	if _, err := runner.Run(context.Background(), "make a change"); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if tool.called {
+		t.Fatal("tool should not run when approval is denied")
+	}
+	if approver.calls != 1 {
+		t.Fatalf("unexpected approval calls: %d", approver.calls)
+	}
+	if len(client.requests) != 2 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+	lastMessages := client.requests[1].Messages
+	if len(lastMessages) == 0 || lastMessages[len(lastMessages)-1].Role != "tool" {
+		t.Fatalf("expected tool message, got: %+v", lastMessages)
+	}
+	if got := lastMessages[len(lastMessages)-1].Content; got != "ERROR: approval denied for apply_patch" {
+		t.Fatalf("unexpected tool denial content: %q", got)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request
@@ -91,4 +145,31 @@ func (c *fakeClient) Create(_ context.Context, req llm.Request) (llm.Response, e
 	resp := c.responses[0]
 	c.responses = c.responses[1:]
 	return resp, nil
+}
+
+type fakeApprover struct {
+	calls int
+	err   error
+}
+
+func (a *fakeApprover) Approve(_ context.Context, _ policy.Request) error {
+	a.calls++
+	return a.err
+}
+
+type fakeTool struct {
+	name   string
+	called bool
+}
+
+func (t *fakeTool) Definition() llm.ToolDef {
+	return llm.ToolDef{
+		Name:       t.name,
+		JSONSchema: map[string]any{"type": "object"},
+	}
+}
+
+func (t *fakeTool) Call(_ context.Context, _ json.RawMessage) (string, error) {
+	t.called = true
+	return "ok", nil
 }

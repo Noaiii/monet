@@ -9,6 +9,7 @@
 - expose local tools to the model
 - apply text patches to files in a workspace
 - load local skills and inject their instructions into the active session
+- route mutating actions through an approval policy
 - optionally run shell commands inside that workspace
 
 The project is intentionally small and uses only the Go standard library.
@@ -49,6 +50,12 @@ The project is intentionally small and uses only the Go standard library.
   | Skill Store  |
   | internal/skills
   +--------------+
+        |
+        v
+  +--------------+
+  | Policy Layer |
+  | internal/policy
+  +--------------+
 ```
 
 The main execution path is:
@@ -56,11 +63,13 @@ The main execution path is:
 1. The CLI parses flags and resolves the workspace root.
 2. The CLI chooses interactive mode, `-prompt` mode, or stdin pipeline mode.
 3. The CLI loads explicitly selected local skills from the skill store.
-4. The runtime builds an LLM client and registers the available tools.
-5. The agent session sends a system prompt plus the current conversation to the model.
-6. The model either returns a final answer or a set of tool calls.
-7. Tool outputs are fed back into the conversation as `tool` messages.
-8. The loop continues until the model returns a final answer or the step limit is reached.
+4. The CLI creates a session-scoped approver based on terminal mode and flags.
+5. The runtime builds an LLM client and registers the available tools.
+6. The agent session sends a system prompt plus the current conversation to the model.
+7. The model either returns a final answer or a set of tool calls.
+8. Before running a risky tool, the session asks the approval policy for permission.
+9. Tool outputs are fed back into the conversation as `tool` messages.
+10. The loop continues until the model returns a final answer or the step limit is reached.
 
 ## Component Breakdown
 
@@ -75,6 +84,7 @@ Responsibilities:
 - load API settings from environment variables
 - resolve the absolute workspace root
 - load and activate explicit skills
+- create session-scoped approval behavior
 - create the agent runtime and start execution
 - connect process cancellation to `SIGINT`
 
@@ -114,6 +124,24 @@ Current behavior:
 - active skills are injected into the session system prompt
 
 This is intentionally the smallest useful skill model. It does not yet load references, scripts, or assets on demand.
+
+### Policy Layer
+
+Location: `internal/policy`
+
+Responsibilities:
+
+- decide whether a tool call needs approval
+- prompt the user before risky actions in interactive mode
+- reject risky actions in non-interactive mode unless explicitly auto-approved
+- remember session-scoped approvals for repeated tool usage
+
+Current behavior:
+
+- `apply_patch` requires approval
+- `run_command` requires approval
+- users can answer `y`, `n`, or `a` in interactive mode
+- `-auto-approve` bypasses the prompt layer
 
 ### LLM Provider Layer
 
@@ -257,13 +285,13 @@ This is appropriate for the MVP because the tool layer contains most of the muta
 ## Known Limitations
 
 - No persistent session memory
-- No approval workflow for edits or commands
 - No streaming responses
 - No rich interactive terminal UX
 - No context compaction or summarization
 - No git-aware change planning
 - No retry or resume support
 - Patch matching is simpler than a full diff engine
+- Approval is currently session-local and terminal-oriented
 
 ## Planned Evolution
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"os"
@@ -91,7 +92,7 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		"/exit",
 	))
 
-	err := runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, input, &stdout, &stderr)
+	err := runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, bufio.NewReader(input), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -145,7 +146,7 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		"/exit",
 	))
 
-	err := runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, input, &stdout, &stderr)
+	err := runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, bufio.NewReader(input), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
