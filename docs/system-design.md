@@ -8,6 +8,7 @@
 - call an OpenAI-compatible chat completions API
 - expose local tools to the model
 - apply text patches to files in a workspace
+- load local skills and inject their instructions into the active session
 - optionally run shell commands inside that workspace
 
 The project is intentionally small and uses only the Go standard library.
@@ -42,17 +43,24 @@ The project is intentionally small and uses only the Go standard library.
         +-----------> | Tool Layer   |
                       | internal/tools
                       +--------------+
+        |
+        v
+  +--------------+
+  | Skill Store  |
+  | internal/skills
+  +--------------+
 ```
 
 The main execution path is:
 
 1. The CLI parses flags and resolves the workspace root.
 2. The CLI chooses interactive mode, `-prompt` mode, or stdin pipeline mode.
-3. The runtime builds an LLM client and registers the available tools.
-4. The agent session sends a system prompt plus the current conversation to the model.
-5. The model either returns a final answer or a set of tool calls.
-6. Tool outputs are fed back into the conversation as `tool` messages.
-7. The loop continues until the model returns a final answer or the step limit is reached.
+3. The CLI loads explicitly selected local skills from the skill store.
+4. The runtime builds an LLM client and registers the available tools.
+5. The agent session sends a system prompt plus the current conversation to the model.
+6. The model either returns a final answer or a set of tool calls.
+7. Tool outputs are fed back into the conversation as `tool` messages.
+8. The loop continues until the model returns a final answer or the step limit is reached.
 
 ## Component Breakdown
 
@@ -66,6 +74,7 @@ Responsibilities:
 - choose between interactive and one-shot execution
 - load API settings from environment variables
 - resolve the absolute workspace root
+- load and activate explicit skills
 - create the agent runtime and start execution
 - connect process cancellation to `SIGINT`
 
@@ -86,6 +95,25 @@ Responsibilities:
 - stop after a configurable maximum number of steps
 
 The runtime is stateful per session within one invocation but not persistent across invocations.
+
+### Skill Layer
+
+Location: `internal/skills`
+
+Responsibilities:
+
+- discover local skills from a configured skills directory
+- load `SKILL.md` by skill name
+- extract a short description for listing and inspection
+- build a system-prompt addition from the active skills
+
+Current behavior:
+
+- skills are activated explicitly through `-skill` or `/skill use <name>`
+- a skill is currently defined by `skills/<name>/SKILL.md`
+- active skills are injected into the session system prompt
+
+This is intentionally the smallest useful skill model. It does not yet load references, scripts, or assets on demand.
 
 ### LLM Provider Layer
 

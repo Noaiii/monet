@@ -54,14 +54,18 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 }
 
 type Session struct {
-	agent    *Agent
-	messages []llm.Message
+	agent               *Agent
+	messages            []llm.Message
+	systemAdditionOrder []string
+	systemAdditions     map[string]string
 }
 
 func (a *Agent) NewSession() *Session {
 	return &Session{
-		agent:    a,
-		messages: nil,
+		agent:               a,
+		messages:            nil,
+		systemAdditionOrder: nil,
+		systemAdditions:     make(map[string]string),
 	}
 }
 
@@ -82,7 +86,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 		Content: prompt,
 	})
 
-	result, nextMessages, err := s.agent.runWithMessages(ctx, messages)
+	result, nextMessages, err := s.agent.runWithMessages(ctx, messages, s.systemPrompt())
 	if err != nil {
 		return "", err
 	}
@@ -91,14 +95,79 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 	return result, nil
 }
 
-func (a *Agent) runWithMessages(ctx context.Context, messages []llm.Message) (string, []llm.Message, error) {
+func (s *Session) SetSystemAddition(key, addition string) {
+	if s == nil {
+		return
+	}
+	key = strings.TrimSpace(key)
+	addition = strings.TrimSpace(addition)
+
+	if key == "" {
+		key = addition
+	}
+
+	if _, ok := s.systemAdditions[key]; ok {
+		if addition == "" {
+			delete(s.systemAdditions, key)
+			s.removeSystemAdditionKey(key)
+			return
+		}
+		s.systemAdditions[key] = addition
+		return
+	}
+
+	if addition == "" {
+		return
+	}
+
+	s.systemAdditionOrder = append(s.systemAdditionOrder, key)
+	s.systemAdditions[key] = addition
+}
+
+func (s *Session) ClearSystemAddition(key string) {
+	if s == nil {
+		return
+	}
+	s.SetSystemAddition(key, "")
+}
+
+func (s *Session) systemPrompt() string {
+	base := s.agent.systemPrompt()
+	if len(s.systemAdditions) == 0 {
+		return base
+	}
+
+	var additions []string
+	for _, key := range s.systemAdditionOrder {
+		addition, ok := s.systemAdditions[key]
+		if ok && strings.TrimSpace(addition) != "" {
+			additions = append(additions, addition)
+		}
+	}
+	if len(additions) == 0 {
+		return base
+	}
+	return base + "\n\n" + strings.Join(additions, "\n\n")
+}
+
+func (s *Session) removeSystemAdditionKey(target string) {
+	var next []string
+	for _, key := range s.systemAdditionOrder {
+		if key != target {
+			next = append(next, key)
+		}
+	}
+	s.systemAdditionOrder = next
+}
+
+func (a *Agent) runWithMessages(ctx context.Context, messages []llm.Message, systemPrompt string) (string, []llm.Message, error) {
 	if a.client == nil {
 		return "", nil, fmt.Errorf("client is nil")
 	}
 
 	for step := 0; step < a.maxSteps; step++ {
 		resp, err := a.client.Create(ctx, llm.Request{
-			SystemPrompt: a.systemPrompt(),
+			SystemPrompt: systemPrompt,
 			Messages:     messages,
 			Tools:        a.toolDefs,
 		})

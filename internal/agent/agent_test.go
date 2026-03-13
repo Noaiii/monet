@@ -49,6 +49,34 @@ func TestSessionKeepsHistoryAcrossTurns(t *testing.T) {
 	}
 }
 
+func TestSessionSystemAdditionIsIncluded(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "ok"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	session.SetSystemAddition("skills", "## Skill: backend-review\nUse it when relevant.")
+
+	if _, err := session.RunTurn(context.Background(), "review this change"); err != nil {
+		t.Fatalf("run turn: %v", err)
+	}
+
+	if len(client.requests) != 1 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+	if got := client.requests[0].SystemPrompt; got == "" || got == runner.systemPrompt() {
+		t.Fatalf("expected enriched system prompt, got: %q", got)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request

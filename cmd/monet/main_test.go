@@ -1,0 +1,248 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"monet/internal/agent"
+	"monet/internal/llm"
+	"monet/internal/skills"
+)
+
+func TestResolveInvocationFromFlag(t *testing.T) {
+	file := openTempFile(t, "unused")
+
+	got, err := resolveInvocation(" fix the tests ", nil, file, false)
+	if err != nil {
+		t.Fatalf("resolve invocation: %v", err)
+	}
+	if got.Mode != modeOneShot || got.Prompt != "fix the tests" {
+		t.Fatalf("unexpected invocation: %+v", got)
+	}
+}
+
+func TestResolveInvocationFromArgs(t *testing.T) {
+	file := openTempFile(t, "unused")
+
+	got, err := resolveInvocation("", []string{"fix", "the", "tests"}, file, false)
+	if err != nil {
+		t.Fatalf("resolve invocation: %v", err)
+	}
+	if got.Mode != modeOneShot || got.Prompt != "fix the tests" {
+		t.Fatalf("unexpected invocation: %+v", got)
+	}
+}
+
+func TestResolveInvocationFromStdin(t *testing.T) {
+	file := openTempFile(t, "summarize repo\n")
+
+	got, err := resolveInvocation("", nil, file, false)
+	if err != nil {
+		t.Fatalf("resolve invocation: %v", err)
+	}
+	if got.Mode != modeOneShot || got.Prompt != "summarize repo" {
+		t.Fatalf("unexpected invocation: %+v", got)
+	}
+}
+
+func TestResolveInvocationInteractive(t *testing.T) {
+	got, err := resolveInvocation("", nil, bytes.NewBuffer(nil), true)
+	if err != nil {
+		t.Fatalf("resolve invocation: %v", err)
+	}
+	if got.Mode != modeInteractive {
+		t.Fatalf("unexpected invocation: %+v", got)
+	}
+}
+
+func TestResolveInvocationMissing(t *testing.T) {
+	file := openTempFile(t, "   ")
+
+	_, err := resolveInvocation("", nil, file, false)
+	if err == nil {
+		t.Fatal("expected missing prompt error")
+	}
+}
+
+func TestRunInteractiveClearAndExit(t *testing.T) {
+	client := &stubClient{
+		responses: []llm.Response{
+			{Content: "第一轮回复"},
+			{Content: "第二轮回复"},
+		},
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"第一句",
+		"/clear",
+		"第二句",
+		"/exit",
+	))
+
+	err := runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, input, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+
+	out := stdout.String()
+	if !bytes.Contains([]byte(out), []byte("Monet 交互模式")) {
+		t.Fatalf("missing banner: %s", out)
+	}
+	if !bytes.Contains([]byte(out), []byte("第一轮回复")) {
+		t.Fatalf("missing first response: %s", out)
+	}
+	if !bytes.Contains([]byte(out), []byte("会话已清空。")) {
+		t.Fatalf("missing clear message: %s", out)
+	}
+	if !bytes.Contains([]byte(out), []byte("第二轮回复")) {
+		t.Fatalf("missing second response: %s", out)
+	}
+
+	if len(client.requests) != 2 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+	if len(client.requests[1].Messages) != 1 || client.requests[1].Messages[0].Content != "第二句" {
+		t.Fatalf("expected cleared session, got messages: %+v", client.requests[1].Messages)
+	}
+}
+
+func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
+	skillsRoot := t.TempDir()
+	mustWriteSkillFile(t, skillsRoot, "backend-review", "# Backend Review\n\nReview backend changes carefully.")
+
+	client := &stubClient{
+		responses: []llm.Response{
+			{Content: "收到"},
+		},
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"/skill use backend-review",
+		"请帮我评审后端改动",
+		"/exit",
+	))
+
+	err := runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, input, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+
+	systemPrompt := client.requests[0].SystemPrompt
+	if !strings.Contains(systemPrompt, "Skill: backend-review") {
+		t.Fatalf("missing skill marker: %s", systemPrompt)
+	}
+	if !strings.Contains(systemPrompt, "Review backend changes carefully.") {
+		t.Fatalf("missing skill body: %s", systemPrompt)
+	}
+}
+
+func TestLoadNamedSkillsDeduplicates(t *testing.T) {
+	root := t.TempDir()
+	mustWriteSkillFile(t, root, "backend-review", "# Backend Review\n\nReview backend changes carefully.")
+
+	got, err := loadNamedSkills(skills.NewStore(root), []string{"backend-review", "backend-review"})
+	if err != nil {
+		t.Fatalf("load named skills: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("unexpected skill count: %d", len(got))
+	}
+}
+
+type stubClient struct {
+	responses []llm.Response
+	requests  []llm.Request
+}
+
+func (c *stubClient) Create(_ context.Context, req llm.Request) (llm.Response, error) {
+	c.requests = append(c.requests, req)
+	if len(c.responses) == 0 {
+		return llm.Response{}, nil
+	}
+
+	resp := c.responses[0]
+	c.responses = c.responses[1:]
+	return resp, nil
+}
+
+func stringsJoin(lines ...string) string {
+	return stringsWithNewline(lines...)
+}
+
+func stringsWithNewline(lines ...string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return stringsJoinRaw(lines) + "\n"
+}
+
+func stringsJoinRaw(lines []string) string {
+	var buf bytes.Buffer
+	for i, line := range lines {
+		if i > 0 {
+			buf.WriteByte('\n')
+		}
+		buf.WriteString(line)
+	}
+	return buf.String()
+}
+
+func openTempFile(t *testing.T, content string) *os.File {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "input.txt")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write temp file: %v", err)
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open temp file: %v", err)
+	}
+	t.Cleanup(func() {
+		file.Close()
+	})
+	return file
+}
+
+func mustWriteSkillFile(t *testing.T, root, name, content string) {
+	t.Helper()
+
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir skill dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write skill file: %v", err)
+	}
+}

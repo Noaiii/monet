@@ -5,11 +5,13 @@
 It currently focuses on the core runtime:
 
 - a CLI entrypoint
+- interactive and one-shot execution modes
 - an agent loop with tool calling
 - an OpenAI-compatible chat completions client
 - local file and search tools
 - patch-based editing
 - controlled shell execution
+- local skill loading
 
 The project uses only the Go standard library.
 
@@ -27,6 +29,7 @@ internal/agent       agent loop and orchestration
 internal/config      environment-backed configuration
 internal/llm         provider types
 internal/llm/openai  OpenAI-compatible client
+internal/skills      local skill discovery and prompt building
 internal/tools       local tools for files, search, edits, shell
 ```
 
@@ -47,6 +50,8 @@ If `-prompt` is omitted and there is no positional prompt argument, `monet` beha
 Useful flags:
 
 - `-root`: workspace root to operate in. Defaults to the current directory.
+- `-skills-dir`: skills directory. Defaults to `skills` under the workspace root.
+- `-skill`: activate a skill by name. Can be repeated or comma-separated.
 - `-model`: model name. Defaults to `gpt-4.1-mini`.
 - `-base-url`: OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`.
 - `-allow-shell`: allow the model to execute shell commands in the workspace.
@@ -58,9 +63,35 @@ Examples:
 go run ./cmd/monet -prompt "List the main packages in this repo."
 go run ./cmd/monet -allow-shell -prompt "Run the test suite and fix the failing test."
 go run ./cmd/monet -root ../another-repo -prompt "Find all TODOs in the backend."
+go run ./cmd/monet -skill backend-review -prompt "Review the backend changes in this repo."
 echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ```
+
+## Skills
+
+`monet` can load local skills from `skills/<name>/SKILL.md`.
+
+Example:
+
+```text
+skills/
+  backend-review/
+    SKILL.md
+```
+
+One-shot activation:
+
+```bash
+./monet -skill backend-review -prompt "Review the changes in api/"
+```
+
+Interactive commands:
+
+- `/skill list`
+- `/skill show`
+- `/skill use <name>`
+- `/skill clear`
 
 ## Current Tools
 
