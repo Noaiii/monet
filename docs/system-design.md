@@ -56,6 +56,12 @@ The project is intentionally small and uses only the Go standard library.
   | Policy Layer |
   | internal/policy
   +--------------+
+        |
+        v
+  +----------------+
+  | Context Layer  |
+  | internal/contextmgr
+  +----------------+
 ```
 
 The main execution path is:
@@ -142,6 +148,24 @@ Current behavior:
 - `run_command` requires approval
 - users can answer `y`, `n`, or `a` in interactive mode
 - `-auto-approve` bypasses the prompt layer
+
+### Context Layer
+
+Location: `internal/contextmgr`
+
+Responsibilities:
+
+- cap the number of recent messages retained in a session
+- summarize older conversation turns into a compact system-prompt addition
+- reduce unbounded growth in long interactive sessions
+
+Current behavior:
+
+- the session keeps only the most recent `max-history-messages`
+- older messages are converted into a simple textual summary
+- the summary is injected as `conversation_summary` in the session system prompt
+
+This is a heuristic compactor, not a token-aware or model-based summarizer.
 
 ### LLM Provider Layer
 

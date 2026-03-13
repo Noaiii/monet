@@ -27,6 +27,7 @@ The project uses only the Go standard library.
 cmd/monet            CLI entrypoint
 internal/agent       agent loop and orchestration
 internal/config      environment-backed configuration
+internal/contextmgr  session history compaction
 internal/llm         provider types
 internal/llm/openai  OpenAI-compatible client
 internal/policy      approval policy and CLI approver
@@ -57,6 +58,7 @@ Useful flags:
 - `-base-url`: OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`.
 - `-auto-approve`: automatically approve edit and shell actions.
 - `-allow-shell`: allow the model to execute shell commands in the workspace.
+- `-max-history-messages`: keep only the most recent messages and compact older history into a session summary.
 - `-max-steps`: maximum tool-call rounds before the agent stops.
 
 Examples:
@@ -135,5 +137,5 @@ For updates, use hunks with lines prefixed by:
 
 ## Notes
 
-- This is still an MVP. It does not yet include session checkpoints or context summarization.
+- This is still an MVP. It has basic session history compaction, but does not yet include checkpointing or model-based summarization.
 - If you publish this module, you will likely want to replace the local module path in `go.mod`.

@@ -6,22 +6,25 @@ import (
 	"fmt"
 	"strings"
 
+	"monet/internal/contextmgr"
 	"monet/internal/llm"
 	"monet/internal/policy"
 	"monet/internal/tools"
 )
 
 type Config struct {
-	RootDir         string
-	MaxSteps        int
-	Client          llm.Client
-	Tools           []tools.Tool
-	ApproverFactory policy.Factory
+	RootDir            string
+	MaxSteps           int
+	MaxHistoryMessages int
+	Client             llm.Client
+	Tools              []tools.Tool
+	ApproverFactory    policy.Factory
 }
 
 type Agent struct {
 	rootDir         string
 	maxSteps        int
+	contextManager  *contextmgr.Manager
 	client          llm.Client
 	tools           map[string]tools.Tool
 	toolDefs        []llm.ToolDef
@@ -46,6 +49,7 @@ func New(cfg Config) *Agent {
 	return &Agent{
 		rootDir:         cfg.RootDir,
 		maxSteps:        maxSteps,
+		contextManager:  contextmgr.New(cfg.MaxHistoryMessages),
 		client:          cfg.Client,
 		tools:           toolMap,
 		toolDefs:        toolDefs,
@@ -98,6 +102,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 	}
 
 	s.messages = nextMessages
+	s.compactHistory()
 	return result, nil
 }
 
@@ -164,6 +169,22 @@ func (s *Session) removeSystemAdditionKey(target string) {
 		}
 	}
 	s.systemAdditionOrder = next
+}
+
+func (s *Session) compactHistory() {
+	if s == nil || s.agent == nil || s.agent.contextManager == nil {
+		return
+	}
+
+	summary, kept := s.agent.contextManager.Compact(s.systemAdditions["conversation_summary"], s.messages)
+	if strings.TrimSpace(summary) == "" {
+		s.ClearSystemAddition("conversation_summary")
+		s.messages = kept
+		return
+	}
+
+	s.SetSystemAddition("conversation_summary", summary)
+	s.messages = kept
 }
 
 func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, systemPrompt string) (string, []llm.Message, error) {

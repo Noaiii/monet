@@ -38,6 +38,7 @@ func run() error {
 		apiKey      = flag.String("api-key", env.APIKey, "API key (or use OPENAI_API_KEY)")
 		autoApprove = flag.Bool("auto-approve", false, "automatically approve edit and shell actions")
 		allowShell  = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
+		maxHistory  = flag.Int("max-history-messages", 12, "maximum recent messages to keep before compacting older history")
 		maxSteps    = flag.Int("max-steps", 8, "maximum tool-call rounds")
 	)
 	var skillFlags stringListFlag
@@ -61,10 +62,11 @@ func run() error {
 	agentTools := tools.Default(workspaceRoot, *allowShell)
 	stdinIsTerminal := isTerminal(os.Stdin)
 	runner := agent.New(agent.Config{
-		RootDir:  workspaceRoot,
-		MaxSteps: *maxSteps,
-		Client:   client,
-		Tools:    agentTools,
+		RootDir:            workspaceRoot,
+		MaxSteps:           *maxSteps,
+		MaxHistoryMessages: *maxHistory,
+		Client:             client,
+		Tools:              agentTools,
 		ApproverFactory: func() policy.Approver {
 			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove)
 		},

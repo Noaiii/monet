@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"monet/internal/llm"
@@ -128,6 +129,44 @@ func TestSessionApprovalDenialPreventsToolExecution(t *testing.T) {
 	}
 	if got := lastMessages[len(lastMessages)-1].Content; got != "ERROR: approval denied for apply_patch" {
 		t.Fatalf("unexpected tool denial content: %q", got)
+	}
+}
+
+func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "answer one"},
+			{Content: "answer two"},
+			{Content: "answer three"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:            ".",
+		MaxSteps:           4,
+		MaxHistoryMessages: 2,
+		Client:             client,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "question one"); err != nil {
+		t.Fatalf("turn one: %v", err)
+	}
+	if _, err := session.RunTurn(context.Background(), "question two"); err != nil {
+		t.Fatalf("turn two: %v", err)
+	}
+	if _, err := session.RunTurn(context.Background(), "question three"); err != nil {
+		t.Fatalf("turn three: %v", err)
+	}
+
+	if len(client.requests) != 3 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+	if got := client.requests[2].SystemPrompt; !strings.Contains(got, "Earlier conversation summary:") {
+		t.Fatalf("expected compaction summary, got: %s", got)
+	}
+	if len(session.messages) != 2 {
+		t.Fatalf("expected compacted message count, got: %d", len(session.messages))
 	}
 }
 
