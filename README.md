@@ -13,6 +13,12 @@ It currently focuses on the core runtime:
 
 The project uses only the Go standard library.
 
+## Docs
+
+- `docs/system-design.md`: architecture, runtime flow, tool layer, and patch engine design
+- `docs/requirements.md`: 中文需求文档，定义目标用户、功能需求、skill 需求和验收标准
+- `docs/development-plan.md`: 中文开发计划，包含交互式 CLI、技能系统、审批和记忆路线图
+
 ## Project Layout
 
 ```text
@@ -33,6 +39,11 @@ OPENAI_API_KEY=your-key \
 go run ./cmd/monet -prompt "Summarize this repository and suggest next steps."
 ```
 
+If `-prompt` is omitted and there is no positional prompt argument, `monet` behaves like this:
+
+- when stdin is a terminal, it enters interactive mode
+- when stdin is piped, it reads the piped content as a one-shot prompt
+
 Useful flags:
 
 - `-root`: workspace root to operate in. Defaults to the current directory.
@@ -47,6 +58,8 @@ Examples:
 go run ./cmd/monet -prompt "List the main packages in this repo."
 go run ./cmd/monet -allow-shell -prompt "Run the test suite and fix the failing test."
 go run ./cmd/monet -root ../another-repo -prompt "Find all TODOs in the backend."
+echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
+./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ```
 
 ## Current Tools

@@ -1,3 +1,4 @@
 monet
 dist/
 .env
+.DS_Store

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"monet/internal/llm"
 )
@@ -19,13 +20,15 @@ type Client struct {
 	httpClient *http.Client
 }
 
+const defaultRequestTimeout = 90 * time.Second
+
 func NewClient(baseURL, apiKey, model string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  strings.TrimSpace(apiKey),
 		model:   strings.TrimSpace(model),
 		httpClient: &http.Client{
-			Timeout: 0,
+			Timeout: defaultRequestTimeout,
 		},
 	}
 }

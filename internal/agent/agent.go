@@ -50,12 +50,50 @@ func New(cfg Config) *Agent {
 }
 
 func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
-	if a.client == nil {
+	return a.NewSession().RunTurn(ctx, prompt)
+}
+
+type Session struct {
+	agent    *Agent
+	messages []llm.Message
+}
+
+func (a *Agent) NewSession() *Session {
+	return &Session{
+		agent:    a,
+		messages: nil,
+	}
+}
+
+func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
+	if s == nil || s.agent == nil {
+		return "", fmt.Errorf("session is nil")
+	}
+	if s.agent.client == nil {
 		return "", fmt.Errorf("client is nil")
 	}
+	if strings.TrimSpace(prompt) == "" {
+		return "", fmt.Errorf("prompt is empty")
+	}
 
-	messages := []llm.Message{
-		{Role: "user", Content: prompt},
+	messages := append([]llm.Message{}, s.messages...)
+	messages = append(messages, llm.Message{
+		Role:    "user",
+		Content: prompt,
+	})
+
+	result, nextMessages, err := s.agent.runWithMessages(ctx, messages)
+	if err != nil {
+		return "", err
+	}
+
+	s.messages = nextMessages
+	return result, nil
+}
+
+func (a *Agent) runWithMessages(ctx context.Context, messages []llm.Message) (string, []llm.Message, error) {
+	if a.client == nil {
+		return "", nil, fmt.Errorf("client is nil")
 	}
 
 	for step := 0; step < a.maxSteps; step++ {
@@ -65,14 +103,18 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 			Tools:        a.toolDefs,
 		})
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 
 		if len(resp.ToolCalls) == 0 {
 			if strings.TrimSpace(resp.Content) == "" {
-				return "", fmt.Errorf("model returned an empty final response")
+				return "", nil, fmt.Errorf("model returned an empty final response")
 			}
-			return resp.Content, nil
+			messages = append(messages, llm.Message{
+				Role:    "assistant",
+				Content: resp.Content,
+			})
+			return resp.Content, messages, nil
 		}
 
 		messages = append(messages, llm.Message{
@@ -90,7 +132,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("maximum step count exceeded (%d)", a.maxSteps)
+	return "", nil, fmt.Errorf("maximum step count exceeded (%d)", a.maxSteps)
 }
 
 func (a *Agent) executeTool(ctx context.Context, call llm.ToolCall) string {
