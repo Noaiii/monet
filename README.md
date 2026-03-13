@@ -38,6 +38,18 @@ internal/tools       local tools for files, search, edits, shell
 
 ## Usage
 
+Build the local binary:
+
+```bash
+./scripts/build.sh
+```
+
+Optional environment variables:
+
+- `OUTPUT`: output path for the binary, defaults to `./monet`
+- `PACKAGE`: Go package to build, defaults to `./cmd/monet`
+- `GOCACHE`: Go build cache directory, defaults to `/tmp/monet-go-build-cache`
+
 Set an API key and run a prompt:
 
 ```bash

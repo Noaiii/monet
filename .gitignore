@@ -1,4 +1,3 @@
-/monet
-dist/
-.env
+monet
+bin/
 .DS_Store
