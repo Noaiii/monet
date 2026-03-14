@@ -77,6 +77,11 @@ type chatResponse struct {
 	Choices []struct {
 		Message chatMessage `json:"message"`
 	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage,omitempty"`
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
@@ -165,6 +170,13 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 	out := llm.Response{
 		Content:   msg.Content,
 		ToolCalls: make([]llm.ToolCall, 0, len(msg.ToolCalls)),
+	}
+	if resp.Usage != nil {
+		out.Usage = llm.Usage{
+			InputTokens:  resp.Usage.PromptTokens,
+			OutputTokens: resp.Usage.CompletionTokens,
+			TotalTokens:  resp.Usage.TotalTokens,
+		}
 	}
 
 	for _, tc := range msg.ToolCalls {

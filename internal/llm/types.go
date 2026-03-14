@@ -24,6 +24,24 @@ type Message struct {
 	ToolCalls  []ToolCall
 }
 
+type Usage struct {
+	InputTokens  int `json:"input_tokens,omitempty"`
+	OutputTokens int `json:"output_tokens,omitempty"`
+	TotalTokens  int `json:"total_tokens,omitempty"`
+}
+
+func (u Usage) IsZero() bool {
+	return u.InputTokens == 0 && u.OutputTokens == 0 && u.TotalTokens == 0
+}
+
+func (u Usage) Add(other Usage) Usage {
+	return Usage{
+		InputTokens:  u.InputTokens + other.InputTokens,
+		OutputTokens: u.OutputTokens + other.OutputTokens,
+		TotalTokens:  u.TotalTokens + other.TotalTokens,
+	}
+}
+
 type Request struct {
 	SystemPrompt string
 	Messages     []Message
@@ -33,6 +51,7 @@ type Request struct {
 type Response struct {
 	Content   string
 	ToolCalls []ToolCall
+	Usage     Usage
 }
 
 type Client interface {

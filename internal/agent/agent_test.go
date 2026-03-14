@@ -222,10 +222,59 @@ func TestSessionSnapshotCanBeRestored(t *testing.T) {
 	}
 }
 
+func TestSessionTracksUsageAndPersistsIt(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{
+				Content: "first answer",
+				Usage:   llm.Usage{InputTokens: 10, OutputTokens: 3, TotalTokens: 13},
+			},
+			{
+				Content: "second answer",
+				Usage:   llm.Usage{InputTokens: 8, OutputTokens: 2, TotalTokens: 10},
+			},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "first question"); err != nil {
+		t.Fatalf("first turn: %v", err)
+	}
+	if got := session.LastTurnUsage(); got.TotalTokens != 13 {
+		t.Fatalf("unexpected first turn usage: %+v", got)
+	}
+	if got := session.CumulativeUsage(); got.TotalTokens != 13 {
+		t.Fatalf("unexpected cumulative usage after first turn: %+v", got)
+	}
+
+	snapshot := session.Snapshot()
+	restored := runner.NewSessionFromState(snapshot)
+	if got := restored.CumulativeUsage(); got.TotalTokens != 13 {
+		t.Fatalf("unexpected restored cumulative usage: %+v", got)
+	}
+
+	if _, err := restored.RunTurn(context.Background(), "second question"); err != nil {
+		t.Fatalf("second turn: %v", err)
+	}
+	if got := restored.LastTurnUsage(); got.TotalTokens != 10 {
+		t.Fatalf("unexpected second turn usage: %+v", got)
+	}
+	if got := restored.CumulativeUsage(); got.TotalTokens != 23 {
+		t.Fatalf("unexpected cumulative usage after second turn: %+v", got)
+	}
+}
+
 func TestSessionEmitsEventsForTurnsAndTools(t *testing.T) {
 	client := &fakeClient{
 		responses: []llm.Response{
 			{
+				Usage: llm.Usage{InputTokens: 5, OutputTokens: 1, TotalTokens: 6},
 				ToolCalls: []llm.ToolCall{
 					{
 						ID:        "call-1",
@@ -234,7 +283,10 @@ func TestSessionEmitsEventsForTurnsAndTools(t *testing.T) {
 					},
 				},
 			},
-			{Content: "done"},
+			{
+				Content: "done",
+				Usage:   llm.Usage{InputTokens: 4, OutputTokens: 2, TotalTokens: 6},
+			},
 		},
 	}
 	sink := &fakeEventSink{}
@@ -251,20 +303,29 @@ func TestSessionEmitsEventsForTurnsAndTools(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 
-	if len(sink.events) != 4 {
-		t.Fatalf("expected 4 events, got %d", len(sink.events))
+	if len(sink.events) != 7 {
+		t.Fatalf("expected 7 events, got %d", len(sink.events))
 	}
 	if sink.events[0].Type != "user_turn" {
 		t.Fatalf("unexpected first event: %+v", sink.events[0])
 	}
-	if sink.events[1].Type != "tool_call" || sink.events[1].ToolName != "list_files" {
-		t.Fatalf("unexpected tool_call event: %+v", sink.events[1])
+	if sink.events[1].Type != "model_response" || sink.events[1].Usage == nil || sink.events[1].Usage.TotalTokens != 6 {
+		t.Fatalf("unexpected model_response event: %+v", sink.events[1])
 	}
-	if sink.events[2].Type != "tool_result" || sink.events[2].Content != "ok" {
-		t.Fatalf("unexpected tool_result event: %+v", sink.events[2])
+	if sink.events[2].Type != "tool_call" || sink.events[2].ToolName != "list_files" {
+		t.Fatalf("unexpected tool_call event: %+v", sink.events[2])
 	}
-	if sink.events[3].Type != "assistant_response" || sink.events[3].Content != "done" {
-		t.Fatalf("unexpected assistant_response event: %+v", sink.events[3])
+	if sink.events[3].Type != "tool_result" || sink.events[3].Content != "ok" {
+		t.Fatalf("unexpected tool_result event: %+v", sink.events[3])
+	}
+	if sink.events[4].Type != "model_response" || sink.events[4].Usage == nil || sink.events[4].Usage.TotalTokens != 6 {
+		t.Fatalf("unexpected second model_response event: %+v", sink.events[4])
+	}
+	if sink.events[5].Type != "assistant_response" || sink.events[5].Content != "done" {
+		t.Fatalf("unexpected assistant_response event: %+v", sink.events[5])
+	}
+	if sink.events[6].Type != "turn_complete" || sink.events[6].Usage == nil || sink.events[6].Usage.TotalTokens != 12 {
+		t.Fatalf("unexpected turn_complete event: %+v", sink.events[6])
 	}
 }
 
