@@ -1,0 +1,766 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"monet/internal/agent"
+	"monet/internal/i18n"
+	"monet/internal/llm"
+	"monet/internal/sessionstore"
+	"monet/internal/skills"
+)
+
+type InteractiveOptions struct {
+	Runner          *agent.Agent
+	SkillStore      *skills.Store
+	InitialSkills   []skills.Skill
+	InitialSession  *agent.Session
+	SessionFile     string
+	Messages        i18n.Messages
+	Theme           Theme
+	Reporter        *EventReporter
+	Tracker         *TaskTracker
+	Input           *SharedLineInput
+	StdinIsTerminal bool
+	Out             io.Writer
+	ErrOut          io.Writer
+}
+
+type interactiveTaskResult struct {
+	result string
+	err    error
+}
+
+type interactiveTask struct {
+	cancel      context.CancelFunc
+	done        chan interactiveTaskResult
+	stopWaiting func()
+}
+
+type interactiveCommandResult struct {
+	handled bool
+	prompt  string
+}
+
+// RunInteractive owns the interactive session loop so cmd/monet can stay an
+// assembly layer while terminal control, session mutation, and task handoff
+// evolve behind a package boundary.
+func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
+	if !opts.StdinIsTerminal {
+		return runInteractiveSync(ctx, opts)
+	}
+
+	state := newInteractiveState(opts.Runner, opts.SkillStore, opts.InitialSkills, opts.InitialSession, opts.Messages, opts.Tracker)
+
+	printInteractiveBanner(opts.Out, opts.Messages, opts.Theme, state.activeSkillNames())
+
+	var (
+		activeTask   *interactiveTask
+		exitOnTask   bool
+		queuedPrompt string
+	)
+
+	for {
+		if activeTask == nil {
+			if ctx.Err() != nil {
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
+				return nil
+			}
+
+			line, err := opts.Input.ReadLine(opts.Theme.Prompt("monet> "), opts.Out)
+			if err == io.EOF {
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
+				fmt.Fprintln(opts.Out)
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read interactive input: %w", err)
+			}
+
+			nextTask, shouldReturn, err := handleIdleInteractiveInput(state, opts.SessionFile, opts.Messages, opts.Theme, strings.TrimSpace(line), opts.Out, opts.ErrOut)
+			if err != nil {
+				return err
+			}
+			if shouldReturn {
+				return nil
+			}
+			if nextTask != "" {
+				activeTask = startInteractiveTask(ctx, state, nextTask, opts.Reporter, opts.Out, opts.Messages, opts.Theme)
+				exitOnTask = false
+				queuedPrompt = ""
+				fmt.Fprintln(opts.Out, opts.Theme.Muted(opts.Messages.TaskControlHint()))
+				fmt.Fprintln(opts.Out)
+			}
+			continue
+		}
+
+		select {
+		case <-ctx.Done():
+			activeTask.cancel()
+			result := <-activeTask.done
+			finishInteractiveTask(activeTask, opts.Reporter)
+			if result.err != nil && !errors.Is(result.err, context.Canceled) {
+				return result.err
+			}
+			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+				return err
+			}
+			return nil
+		case result := <-activeTask.done:
+			finishInteractiveTask(activeTask, opts.Reporter)
+			activeTask = nil
+
+			if result.err != nil {
+				if errors.Is(result.err, context.Canceled) {
+					fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskCancelled()))
+					fmt.Fprintln(opts.Out)
+				} else if opts.Reporter == nil {
+					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, result.err)
+				}
+				if strings.TrimSpace(queuedPrompt) != "" {
+					queuedPrompt = ""
+					fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskQueuedInputDroppedAfterError()))
+					fmt.Fprintln(opts.Out)
+				}
+			} else {
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
+
+				if opts.Reporter != nil && opts.Reporter.StreamedAssistant() {
+					printUsageSummary(opts.Out, opts.Messages, opts.Theme, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+					fmt.Fprintln(opts.Out)
+				} else {
+					printAssistantResult(opts.Out, opts.Messages, opts.Theme, result.result, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+					if !strings.HasSuffix(result.result, "\n") {
+						fmt.Fprintln(opts.Out)
+					}
+				}
+			}
+
+			if exitOnTask {
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
+				return nil
+			}
+			if followUp := strings.TrimSpace(queuedPrompt); followUp != "" {
+				queuedPrompt = ""
+				fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskContinuingQueuedInput()))
+				fmt.Fprintln(opts.Out)
+				activeTask = startInteractiveTask(ctx, state, followUp, opts.Reporter, opts.Out, opts.Messages, opts.Theme)
+				fmt.Fprintln(opts.Out, opts.Theme.Muted(opts.Messages.TaskControlHint()))
+				fmt.Fprintln(opts.Out)
+			}
+		case <-time.After(75 * time.Millisecond):
+			// Poll only for complete control lines. Reading raw keystrokes here can
+			// monopolize shared stdin and block approval / choice prompts that must
+			// preempt the foreground control path.
+			line, ok, err := opts.Input.TryReadControlLine()
+			if !ok {
+				continue
+			}
+			if err == io.EOF {
+				activeTask.cancel()
+				result := <-activeTask.done
+				finishInteractiveTask(activeTask, opts.Reporter)
+				if result.err != nil && !errors.Is(result.err, context.Canceled) {
+					return result.err
+				}
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
+				fmt.Fprintln(opts.Out)
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read interactive input: %w", err)
+			}
+
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "/") {
+				handled, shouldExit, err := state.handleActiveCommand(line, opts.Out, opts.Theme, activeTask)
+				if err != nil {
+					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
+					continue
+				}
+				if shouldExit {
+					exitOnTask = true
+				}
+				if handled {
+					continue
+				}
+				fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskBusyUseCommands()))
+				fmt.Fprintln(opts.Out)
+				continue
+			}
+
+			queuedPrompt = queueFollowUpInput(queuedPrompt, line)
+			fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskInputQueued()))
+			fmt.Fprintln(opts.Out)
+		}
+	}
+}
+
+func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
+	state := newInteractiveState(opts.Runner, opts.SkillStore, opts.InitialSkills, opts.InitialSession, opts.Messages, opts.Tracker)
+
+	printInteractiveBanner(opts.Out, opts.Messages, opts.Theme, state.activeSkillNames())
+
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		line, err := opts.Input.ReadLine(opts.Theme.Prompt("monet> "), opts.Out)
+		if err == io.EOF {
+			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+				return err
+			}
+			fmt.Fprintln(opts.Out)
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read interactive input: %w", err)
+		}
+
+		input := strings.TrimSpace(line)
+		if input == "" {
+			continue
+		}
+
+		switch input {
+		case "/exit", "/quit":
+			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+				return err
+			}
+			return nil
+		case "/help":
+			printInteractiveHelp(opts.Out, opts.Messages)
+			continue
+		case "/clear":
+			state.resetSession()
+			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+				return err
+			}
+			fmt.Fprintln(opts.Out, opts.Messages.SessionCleared())
+			fmt.Fprintln(opts.Out)
+			continue
+		}
+
+		command, err := state.handleCommand(input, opts.Out, opts.Theme)
+		if err != nil {
+			printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
+			continue
+		}
+		if command.handled {
+			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+				return err
+			}
+			continue
+		}
+		prompt := input
+		if strings.TrimSpace(command.prompt) != "" {
+			prompt = command.prompt
+		}
+
+		var stopWaiting func()
+		if opts.Reporter != nil {
+			opts.Reporter.BeginTurn(nil)
+		} else {
+			stopWaiting = startWaitingNotice(opts.Out, opts.Messages, opts.Theme)
+		}
+		result, err := state.session.RunTurn(ctx, prompt)
+		if stopWaiting != nil {
+			stopWaiting()
+		}
+		if opts.Reporter != nil {
+			opts.Reporter.EndTurn()
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if opts.Reporter == nil {
+				printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
+			}
+			continue
+		}
+		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+			return err
+		}
+
+		if opts.Reporter != nil && opts.Reporter.StreamedAssistant() {
+			printUsageSummary(opts.Out, opts.Messages, opts.Theme, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+			fmt.Fprintln(opts.Out)
+			continue
+		}
+
+		printAssistantResult(opts.Out, opts.Messages, opts.Theme, result, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+		if !strings.HasSuffix(result, "\n") {
+			fmt.Fprintln(opts.Out)
+		}
+	}
+}
+
+func saveInteractiveSession(path string, state *interactiveState) error {
+	return sessionstore.Save(path, sessionstore.StateFromSession(state.session, state.activeSkillSlice()))
+}
+
+func handleIdleInteractiveInput(state *interactiveState, sessionFile string, messages i18n.Messages, theme Theme, input string, out io.Writer, errOut io.Writer) (string, bool, error) {
+	if input == "" {
+		return "", false, nil
+	}
+
+	switch input {
+	case "/exit", "/quit":
+		if err := saveInteractiveSession(sessionFile, state); err != nil {
+			return "", false, err
+		}
+		return "", true, nil
+	case "/help":
+		printInteractiveHelp(out, messages)
+		return "", false, nil
+	case "/clear":
+		state.resetSession()
+		if err := saveInteractiveSession(sessionFile, state); err != nil {
+			return "", false, err
+		}
+		fmt.Fprintln(out, messages.SessionCleared())
+		fmt.Fprintln(out)
+		return "", false, nil
+	}
+
+	command, err := state.handleCommand(input, out, theme)
+	if err != nil {
+		printInteractiveError(errOut, messages, theme, err)
+		return "", false, nil
+	}
+	if command.handled {
+		if err := saveInteractiveSession(sessionFile, state); err != nil {
+			return "", false, err
+		}
+		return "", false, nil
+	}
+
+	prompt := input
+	if strings.TrimSpace(command.prompt) != "" {
+		prompt = command.prompt
+	}
+	return prompt, false, nil
+}
+
+func finishInteractiveTask(task *interactiveTask, reporter *EventReporter) {
+	if task == nil {
+		return
+	}
+	if task.stopWaiting != nil {
+		task.stopWaiting()
+	}
+	if reporter != nil {
+		reporter.EndTurn()
+	}
+}
+
+func queueFollowUpInput(existing, next string) string {
+	next = strings.TrimSpace(next)
+	if next == "" {
+		return existing
+	}
+	if strings.TrimSpace(existing) == "" {
+		return next
+	}
+	return existing + "\n" + next
+}
+
+func startWaitingNotice(out io.Writer, messages i18n.Messages, theme Theme) func() {
+	done := make(chan struct{})
+	var once sync.Once
+
+	go func() {
+		timer := time.NewTimer(300 * time.Millisecond)
+		defer timer.Stop()
+
+		select {
+		case <-timer.C:
+			fmt.Fprintln(out, theme.Info(messages.WaitingForResponse()))
+		case <-done:
+		}
+	}()
+
+	return func() {
+		once.Do(func() {
+			close(done)
+		})
+	}
+}
+
+func startInteractiveTask(ctx context.Context, state *interactiveState, prompt string, reporter *EventReporter, out io.Writer, messages i18n.Messages, theme Theme) *interactiveTask {
+	taskCtx, cancel := context.WithCancel(ctx)
+	task := &interactiveTask{
+		cancel: cancel,
+		done:   make(chan interactiveTaskResult, 1),
+	}
+
+	if reporter != nil {
+		reporter.BeginTurn(nil)
+	} else {
+		task.stopWaiting = startWaitingNotice(out, messages, theme)
+	}
+
+	go func() {
+		// Keep each task isolated behind its own cancellable context so /cancel and
+		// Ctrl-C can stop the active turn without tearing down the whole CLI state.
+		result, err := state.session.RunTurn(taskCtx, prompt)
+		task.done <- interactiveTaskResult{
+			result: result,
+			err:    err,
+		}
+	}()
+
+	return task
+}
+
+func printInteractiveBanner(out io.Writer, messages i18n.Messages, theme Theme, activeSkills []string) {
+	fmt.Fprintln(out, theme.Title(messages.InteractiveTitle()))
+	fmt.Fprintln(out, theme.Muted(messages.InteractiveIntro()))
+	if len(activeSkills) > 0 {
+		fmt.Fprintln(out, theme.Info(messages.ActiveSkills(activeSkills)))
+	}
+	fmt.Fprintln(out)
+}
+
+func printInteractiveHelp(out io.Writer, messages i18n.Messages) {
+	for _, line := range messages.HelpLines() {
+		fmt.Fprintln(out, line)
+	}
+	fmt.Fprintln(out)
+}
+
+func printAssistantResult(out io.Writer, messages i18n.Messages, theme Theme, result string, turnUsage, cumulativeUsage llm.Usage) {
+	fmt.Fprintln(out, theme.Assistant(messages.AssistantLabel()))
+	fmt.Fprintln(out, result)
+	printUsageSummary(out, messages, theme, turnUsage, cumulativeUsage)
+}
+
+func printUsageSummary(out io.Writer, messages i18n.Messages, theme Theme, turnUsage, cumulativeUsage llm.Usage) {
+	if turnUsage.IsZero() && cumulativeUsage.IsZero() {
+		return
+	}
+	fmt.Fprintln(out, theme.Usage(messages.UsageSummary(
+		turnUsage.InputTokens,
+		turnUsage.OutputTokens,
+		turnUsage.TotalTokens,
+		cumulativeUsage.InputTokens,
+		cumulativeUsage.OutputTokens,
+		cumulativeUsage.TotalTokens,
+	)))
+}
+
+func printInteractiveError(out io.Writer, messages i18n.Messages, theme Theme, err error) {
+	summary := SummarizeFailure(messages, "", err.Error(), "")
+	fmt.Fprintln(out, theme.Error(summary.Title))
+	if summary.Reason != "" {
+		fmt.Fprintln(out, theme.Warning(summary.Reason))
+	}
+	if summary.Suggestion != "" {
+		fmt.Fprintln(out, theme.Info(summary.Suggestion))
+	}
+	fmt.Fprintln(out)
+}
+
+type interactiveState struct {
+	runner          *agent.Agent
+	session         *agent.Session
+	skillStore      *skills.Store
+	activeSkills    map[string]skills.Skill
+	activeSkillList []string
+	messages        i18n.Messages
+	tracker         *TaskTracker
+}
+
+func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, messages i18n.Messages, tracker *TaskTracker) *interactiveState {
+	session := initialSession
+	if session == nil {
+		session = runner.NewSession()
+	}
+
+	state := &interactiveState{
+		runner:       runner,
+		session:      session,
+		skillStore:   skillStore,
+		activeSkills: make(map[string]skills.Skill),
+		messages:     messages,
+		tracker:      tracker,
+	}
+	for _, skill := range initialSkills {
+		state.activateSkill(skill)
+	}
+	state.syncSkillPrompt()
+	return state
+}
+
+func (s *interactiveState) resetSession() {
+	s.session = s.runner.NewSession()
+	s.syncSkillPrompt()
+}
+
+func (s *interactiveState) activeSkillNames() []string {
+	out := make([]string, 0, len(s.activeSkillList))
+	out = append(out, s.activeSkillList...)
+	return out
+}
+
+func (s *interactiveState) activeSkillSlice() []skills.Skill {
+	out := make([]skills.Skill, 0, len(s.activeSkillList))
+	for _, name := range s.activeSkillList {
+		out = append(out, s.activeSkills[name])
+	}
+	return out
+}
+
+func (s *interactiveState) activateSkill(skill skills.Skill) {
+	if _, ok := s.activeSkills[skill.Name]; ok {
+		s.activeSkills[skill.Name] = skill
+		return
+	}
+
+	s.activeSkills[skill.Name] = skill
+	s.activeSkillList = append(s.activeSkillList, skill.Name)
+}
+
+func (s *interactiveState) clearSkills() {
+	s.activeSkills = make(map[string]skills.Skill)
+	s.activeSkillList = nil
+}
+
+func (s *interactiveState) syncSkillPrompt() {
+	s.session.SetSystemAddition("skills", skills.BuildPrompt(s.activeSkillSlice()))
+}
+
+func (s *interactiveState) handleCommand(input string, out io.Writer, theme Theme) (interactiveCommandResult, error) {
+	if !strings.HasPrefix(input, "/") {
+		return interactiveCommandResult{}, nil
+	}
+
+	fields := strings.Fields(input)
+	if len(fields) == 0 {
+		return interactiveCommandResult{handled: true}, nil
+	}
+
+	switch fields[0] {
+	case "/status":
+		printIdleStatus(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	case "/plan":
+		return s.handlePlanCommand(fields, out, theme)
+	case "/skill":
+		return s.handleSkillCommand(fields, out)
+	default:
+		return interactiveCommandResult{}, nil
+	}
+}
+
+func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask) (handled bool, shouldExit bool, err error) {
+	switch strings.TrimSpace(input) {
+	case "/status":
+		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker))
+		return true, false, nil
+	case "/cancel":
+		task.cancel()
+		fmt.Fprintln(out, theme.Warning(s.messages.TaskCancellationRequested()))
+		fmt.Fprintln(out)
+		return true, false, nil
+	case "/help":
+		printInteractiveHelp(out, s.messages)
+		return true, false, nil
+	case "/exit", "/quit":
+		task.cancel()
+		fmt.Fprintln(out, theme.Warning(s.messages.TaskCancellationRequested()))
+		fmt.Fprintln(out)
+		return true, true, nil
+	default:
+		if strings.HasPrefix(strings.TrimSpace(input), "/plan") {
+			return true, false, errors.New(s.messages.PlanBusyCancelFirst())
+		}
+		return false, false, nil
+	}
+}
+
+func (s *interactiveState) handleSkillCommand(fields []string, out io.Writer) (interactiveCommandResult, error) {
+	if len(fields) < 2 {
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.SkillCommandUsageError())
+	}
+
+	switch fields[1] {
+	case "list":
+		all, err := s.skillStore.List()
+		if err != nil {
+			return interactiveCommandResult{handled: true}, err
+		}
+		if len(all) == 0 {
+			fmt.Fprintln(out, s.messages.NoSkillsFound())
+			fmt.Fprintln(out)
+			return interactiveCommandResult{handled: true}, nil
+		}
+		for _, skill := range all {
+			line := skill.Name
+			if skill.Description != "" {
+				line += " - " + skill.Description
+			}
+			fmt.Fprintln(out, line)
+		}
+		fmt.Fprintln(out)
+		return interactiveCommandResult{handled: true}, nil
+	case "show":
+		active := s.activeSkillNames()
+		if len(active) == 0 {
+			fmt.Fprintln(out, s.messages.NoActiveSkills())
+			fmt.Fprintln(out)
+			return interactiveCommandResult{handled: true}, nil
+		}
+		fmt.Fprintf(out, "%s\n\n", s.messages.ActiveSkills(active))
+		return interactiveCommandResult{handled: true}, nil
+	case "clear":
+		s.clearSkills()
+		s.syncSkillPrompt()
+		fmt.Fprintln(out, s.messages.SkillsCleared())
+		fmt.Fprintln(out)
+		return interactiveCommandResult{handled: true}, nil
+	case "use":
+		if len(fields) < 3 {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.SkillUseUsage())
+		}
+		skill, err := s.skillStore.Load(fields[2])
+		if err != nil {
+			return interactiveCommandResult{handled: true}, err
+		}
+		s.activateSkill(skill)
+		s.syncSkillPrompt()
+		fmt.Fprintf(out, "%s\n\n", s.messages.SkillActivated(skill.Name))
+		return interactiveCommandResult{handled: true}, nil
+	default:
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.UnknownSkillSubcommand(fields[1]))
+	}
+}
+
+func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, theme Theme) (interactiveCommandResult, error) {
+	if len(fields) < 2 {
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanCommandUsageError())
+	}
+
+	switch fields[1] {
+	case "show":
+		printPlan(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	case "run":
+		if s.session.PendingPlan() == nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.NoPendingPlan())
+		}
+		return interactiveCommandResult{prompt: s.messages.PlanRunPrompt()}, nil
+	case "clear":
+		s.session.ClearPendingPlan()
+		fmt.Fprintln(out, theme.Info(s.messages.PlanCleared()))
+		fmt.Fprintln(out)
+		return interactiveCommandResult{handled: true}, nil
+	case "skip":
+		step, err := s.session.SkipNextPendingPlanStep()
+		if err != nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.NoPendingPlan())
+		}
+		fmt.Fprintln(out, theme.Info(s.messages.PlanSkipped(step.Title)))
+		printPlan(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	case "move":
+		if len(fields) < 4 {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanMoveUsage())
+		}
+		from, err := parsePlanIndex(fields[2])
+		if err != nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanMoveUsage())
+		}
+		to, err := parsePlanIndex(fields[3])
+		if err != nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanMoveUsage())
+		}
+		if err := s.session.MovePendingPlanStep(from, to); err != nil {
+			return interactiveCommandResult{handled: true}, err
+		}
+		fmt.Fprintln(out, theme.Info(s.messages.PlanMoved(from, to)))
+		printPlan(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	default:
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanCommandUsageError())
+	}
+}
+
+func parsePlanIndex(value string) (int, error) {
+	index, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || index <= 0 {
+		return 0, fmt.Errorf("invalid plan index")
+	}
+	return index, nil
+}
+
+func snapshotTracker(tracker *TaskTracker) TaskSnapshot {
+	if tracker == nil {
+		return TaskSnapshot{}
+	}
+	return tracker.Snapshot()
+}
+
+func printPlan(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan) {
+	if plan == nil || len(plan.Steps) == 0 {
+		fmt.Fprintln(out, theme.Muted(messages.NoPendingPlan()))
+		fmt.Fprintln(out)
+		return
+	}
+
+	fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
+	fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
+	fmt.Fprintln(out)
+}
+
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan) {
+	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
+	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
+	if plan != nil && len(plan.Steps) > 0 {
+		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
+		fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
+	}
+	fmt.Fprintln(out)
+}
+
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot) {
+	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
+	if !snapshot.Active {
+		fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
+		fmt.Fprintln(out)
+		return
+	}
+	if snapshot.PlanIndex > 0 && snapshot.PlanTotal > 0 && strings.TrimSpace(snapshot.CurrentStep) != "" {
+		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentStep(snapshot.PlanIndex, snapshot.PlanTotal, snapshot.CurrentStep)))
+	}
+	if strings.TrimSpace(snapshot.ToolName) != "" {
+		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentTool(snapshot.ToolName)))
+	}
+	if strings.TrimSpace(snapshot.Plan) != "" {
+		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
+		fmt.Fprintln(out, theme.Muted(snapshot.Plan))
+	}
+	fmt.Fprintln(out)
+}
