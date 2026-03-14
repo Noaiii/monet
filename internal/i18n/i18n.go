@@ -192,6 +192,41 @@ func (m Messages) ToolFailed(name string) string {
 	return "Tool failed: " + name
 }
 
+func (m Messages) ChoiceHeader() string {
+	if m.Language == "zh" {
+		return "需要你的选择"
+	}
+	return "Your choice is required"
+}
+
+func (m Messages) ChoicePrompt() string {
+	if m.Language == "zh" {
+		return "请输入编号、ID 或标签: "
+	}
+	return "Enter the number, ID, or label: "
+}
+
+func (m Messages) ChoiceInputRetry() string {
+	if m.Language == "zh" {
+		return "无效选择，请重新输入编号、ID 或标签。"
+	}
+	return "Invalid choice. Enter the number, ID, or label again."
+}
+
+func (m Messages) ChoiceSelected(label string) string {
+	if m.Language == "zh" {
+		return "已选择: " + label
+	}
+	return "Selected: " + label
+}
+
+func (m Messages) ChoiceRequiredNonInteractive() string {
+	if m.Language == "zh" {
+		return "当前操作需要用户选择；请在交互模式下运行"
+	}
+	return "this action requires a user choice; rerun in interactive mode"
+}
+
 func (m Messages) UsageSummary(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal int) string {
 	if m.Language == "zh" {
 		return fmt.Sprintf(
