@@ -23,6 +23,8 @@ type TaskTracker struct {
 	snapshot TaskSnapshot
 }
 
+// TaskTracker converts the agent event stream into a compact "what is happening
+// right now" snapshot for the interactive /status command.
 func NewTaskTracker() *TaskTracker {
 	return &TaskTracker{}
 }
@@ -44,6 +46,8 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	// Keep the projection deliberately lossy: the interactive status view only
+	// needs the latest visible step/tool/plan, not the full event history.
 	switch event.Type {
 	case "user_turn":
 		t.snapshot = TaskSnapshot{

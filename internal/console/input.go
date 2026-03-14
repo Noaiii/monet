@@ -31,10 +31,12 @@ func NewBufferedLineInput(reader *bufio.Reader) LineInput {
 }
 
 type SharedLineInput struct {
+	reader          *bufio.Reader
 	lineInput       LineInput
 	file            *os.File
 	stdinIsTerminal bool
 	lease           chan struct{}
+	ready           func(*os.File) bool
 }
 
 // SharedLineInput serializes all terminal reads so the main prompt, approval
@@ -44,10 +46,12 @@ func NewSharedLineInput(reader *bufio.Reader, file *os.File, stdinIsTerminal boo
 	lease := make(chan struct{}, 1)
 	lease <- struct{}{}
 	return &SharedLineInput{
+		reader:          reader,
 		lineInput:       NewLineInput(reader, file, stdinIsTerminal),
 		file:            file,
 		stdinIsTerminal: stdinIsTerminal,
 		lease:           lease,
+		ready:           stdinReady,
 	}
 }
 
@@ -61,11 +65,15 @@ func (i *SharedLineInput) ReadLine(prompt string, out io.Writer) (string, error)
 	return i.lineInput.ReadLine(prompt, out)
 }
 
-func (i *SharedLineInput) TryReadLine(prompt string, out io.Writer) (string, bool, error) {
-	if i == nil || i.lineInput == nil || i.file == nil || !i.stdinIsTerminal {
+// TryReadControlLine only consumes a control line when the terminal has already
+// delivered a full line in canonical mode. This keeps foreground polling from
+// grabbing the shared stdin lease after a single keystroke and starving
+// approval prompts or user-choice prompts that also need exclusive access.
+func (i *SharedLineInput) TryReadControlLine() (string, bool, error) {
+	if i == nil || i.reader == nil || i.file == nil || !i.stdinIsTerminal {
 		return "", false, nil
 	}
-	if !stdinReady(i.file) {
+	if !i.ready(i.file) {
 		return "", false, nil
 	}
 
@@ -75,11 +83,11 @@ func (i *SharedLineInput) TryReadLine(prompt string, out io.Writer) (string, boo
 	}
 	defer release()
 
-	if !stdinReady(i.file) {
+	if !i.ready(i.file) {
 		return "", false, nil
 	}
 
-	line, err := i.lineInput.ReadLine(prompt, out)
+	line, err := readLine(i.reader)
 	return line, true, err
 }
 

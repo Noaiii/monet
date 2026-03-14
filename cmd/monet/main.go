@@ -70,6 +70,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
 	}
+	// Config files and env vars establish defaults for repeated local usage; the
+	// explicit flags visited below still win so one-off invocations stay
+	// predictable.
 	settings, _, err := config.Resolve(workspaceRoot, resolveOptionalPath(workspaceRoot, *configFile))
 	if err != nil {
 		return err
@@ -331,6 +334,11 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 				} else if reporter == nil {
 					printError(errOut, messages, theme, result.err)
 				}
+				if strings.TrimSpace(queuedPrompt) != "" {
+					queuedPrompt = ""
+					fmt.Fprintln(out, theme.Warning(messages.TaskQueuedInputDroppedAfterError()))
+					fmt.Fprintln(out)
+				}
 			} else {
 				if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 					return err
@@ -362,7 +370,10 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 				fmt.Fprintln(out)
 			}
 		case <-time.After(75 * time.Millisecond):
-			line, ok, err := input.TryReadLine(theme.Prompt("monet> "), out)
+			// Poll only for complete control lines. Reading raw keystrokes here can
+			// monopolize shared stdin and block approval / choice prompts that must
+			// preempt the foreground control path.
+			line, ok, err := input.TryReadControlLine()
 			if !ok {
 				continue
 			}
@@ -614,6 +625,8 @@ func startInteractiveTask(ctx context.Context, state *interactiveState, prompt s
 	}
 
 	go func() {
+		// Keep each task isolated behind its own cancellable context so /cancel and
+		// Ctrl-C can stop the active turn without tearing down the whole CLI state.
 		result, err := state.session.RunTurn(taskCtx, prompt)
 		task.done <- interactiveTaskResult{
 			result: result,

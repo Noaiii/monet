@@ -50,4 +50,7 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.TaskContinuingQueuedInput(); got != "继续处理刚才记录的补充输入..." {
 		t.Fatalf("unexpected continue queued input text: %q", got)
 	}
+	if got := msgs.TaskQueuedInputDroppedAfterError(); got != "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。" {
+		t.Fatalf("unexpected dropped queued input text: %q", got)
+	}
 }

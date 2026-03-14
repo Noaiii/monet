@@ -80,6 +80,9 @@ func Defaults() Settings {
 	}
 }
 
+// Resolve applies Monet's runtime config precedence:
+// defaults < config files < environment variables.
+// Command-line flags are layered on top later in cmd/monet after flag parsing.
 func Resolve(workspaceRoot, explicitPath string) (Settings, []string, error) {
 	settings := Defaults()
 	paths, err := discoverConfigPaths(workspaceRoot, explicitPath)
@@ -135,6 +138,8 @@ func LoadEnvOverrides() Partial {
 	}
 }
 
+// Merge applies only explicitly provided override fields so config layers can be
+// combined without inventing zero values for settings the user never set.
 func Merge(base Settings, overrides ...Partial) Settings {
 	settings := base
 	for _, override := range overrides {
@@ -253,13 +258,6 @@ func envIntPtr(key string) *int {
 		return nil
 	}
 	return &parsed
-}
-
-func envLanguage() string {
-	if value := strings.TrimSpace(os.Getenv("MONET_LANG")); value != "" {
-		return value
-	}
-	return defaultLanguage()
 }
 
 func defaultLanguage() string {

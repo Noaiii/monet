@@ -74,6 +74,7 @@ type catalog struct {
 	taskCancelled                    string
 	taskInputQueued                  string
 	taskContinuingQueuedInput        string
+	taskQueuedInputDroppedAfterError string
 	noActiveTask                     string
 	statusHeader                     string
 	statusCurrentTool                func(string) string
@@ -195,21 +196,22 @@ var catalogs = map[string]catalog{
 		suggestionInspectAndRetry: func(toolName string) string {
 			return fmt.Sprintf("先检查 %s 的输入和当前工作区状态，再决定是否重试。", toolName)
 		},
-		suggestionRetryOrRefine:      "请根据上面的原因调整输入后重试，必要时把任务拆小。",
-		choiceHeader:                 "需要你的选择",
-		choicePrompt:                 "请输入编号、ID 或标签: ",
-		choiceInputRetry:             "无效选择，请重新输入编号、ID 或标签。",
-		choiceSelected:               func(label string) string { return "已选择: " + label },
-		choiceRequiredNonInteractive: "当前操作需要用户选择；请在交互模式下运行",
-		taskControlHint:              "任务执行中，可输入 /status 查看进度，/cancel 取消当前任务，或直接输入补充约束排队到下一轮。",
-		taskBusyUseCommands:          "当前任务仍在执行，请使用 /status、/cancel，或直接输入补充约束。",
-		taskCancellationRequested:    "正在取消当前任务...",
-		taskCancelled:                "当前任务已取消。",
-		taskInputQueued:              "已记录补充输入，本轮结束后继续处理。",
-		taskContinuingQueuedInput:    "继续处理刚才记录的补充输入...",
-		noActiveTask:                 "当前没有运行中的任务。",
-		statusHeader:                 "当前状态",
-		statusCurrentTool:            func(name string) string { return "当前工具: " + name },
+		suggestionRetryOrRefine:          "请根据上面的原因调整输入后重试，必要时把任务拆小。",
+		choiceHeader:                     "需要你的选择",
+		choicePrompt:                     "请输入编号、ID 或标签: ",
+		choiceInputRetry:                 "无效选择，请重新输入编号、ID 或标签。",
+		choiceSelected:                   func(label string) string { return "已选择: " + label },
+		choiceRequiredNonInteractive:     "当前操作需要用户选择；请在交互模式下运行",
+		taskControlHint:                  "任务执行中，可输入 /status 查看进度，/cancel 取消当前任务，或直接输入补充约束排队到下一轮。",
+		taskBusyUseCommands:              "当前任务仍在执行，请使用 /status、/cancel，或直接输入补充约束。",
+		taskCancellationRequested:        "正在取消当前任务...",
+		taskCancelled:                    "当前任务已取消。",
+		taskInputQueued:                  "已记录补充输入，本轮结束后继续处理。",
+		taskContinuingQueuedInput:        "继续处理刚才记录的补充输入...",
+		taskQueuedInputDroppedAfterError: "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。",
+		noActiveTask:                     "当前没有运行中的任务。",
+		statusHeader:                     "当前状态",
+		statusCurrentTool:                func(name string) string { return "当前工具: " + name },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("当前步骤: %d/%d %s", index, total, title)
 		},
@@ -338,21 +340,22 @@ var catalogs = map[string]catalog{
 		suggestionInspectAndRetry: func(toolName string) string {
 			return fmt.Sprintf("Inspect the %s input and current workspace state before retrying.", toolName)
 		},
-		suggestionRetryOrRefine:      "Adjust the input based on the reason above and retry. If needed, split the task into smaller steps.",
-		choiceHeader:                 "Your choice is required",
-		choicePrompt:                 "Enter the number, ID, or label: ",
-		choiceInputRetry:             "Invalid choice. Enter the number, ID, or label again.",
-		choiceSelected:               func(label string) string { return "Selected: " + label },
-		choiceRequiredNonInteractive: "this action requires a user choice; rerun in interactive mode",
-		taskControlHint:              "Task is running. Enter /status for progress, /cancel to stop it, or type follow-up constraints for the next turn.",
-		taskBusyUseCommands:          "A task is still running. Use /status, /cancel, or type follow-up constraints.",
-		taskCancellationRequested:    "Cancelling the current task...",
-		taskCancelled:                "The current task was cancelled.",
-		taskInputQueued:              "Queued your follow-up input for the next turn.",
-		taskContinuingQueuedInput:    "Continuing with the queued follow-up input...",
-		noActiveTask:                 "No task is currently running.",
-		statusHeader:                 "Current status",
-		statusCurrentTool:            func(name string) string { return "Current tool: " + name },
+		suggestionRetryOrRefine:          "Adjust the input based on the reason above and retry. If needed, split the task into smaller steps.",
+		choiceHeader:                     "Your choice is required",
+		choicePrompt:                     "Enter the number, ID, or label: ",
+		choiceInputRetry:                 "Invalid choice. Enter the number, ID, or label again.",
+		choiceSelected:                   func(label string) string { return "Selected: " + label },
+		choiceRequiredNonInteractive:     "this action requires a user choice; rerun in interactive mode",
+		taskControlHint:                  "Task is running. Enter /status for progress, /cancel to stop it, or type follow-up constraints for the next turn.",
+		taskBusyUseCommands:              "A task is still running. Use /status, /cancel, or type follow-up constraints.",
+		taskCancellationRequested:        "Cancelling the current task...",
+		taskCancelled:                    "The current task was cancelled.",
+		taskInputQueued:                  "Queued your follow-up input for the next turn.",
+		taskContinuingQueuedInput:        "Continuing with the queued follow-up input...",
+		taskQueuedInputDroppedAfterError: "The turn failed, so the queued follow-up input was not run automatically. Send it again if you still want to continue.",
+		noActiveTask:                     "No task is currently running.",
+		statusHeader:                     "Current status",
+		statusCurrentTool:                func(name string) string { return "Current tool: " + name },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("Current step: %d/%d %s", index, total, title)
 		},
@@ -647,6 +650,10 @@ func (m Messages) TaskInputQueued() string {
 
 func (m Messages) TaskContinuingQueuedInput() string {
 	return m.catalog().taskContinuingQueuedInput
+}
+
+func (m Messages) TaskQueuedInputDroppedAfterError() string {
+	return m.catalog().taskQueuedInputDroppedAfterError
 }
 
 func (m Messages) NoActiveTask() string {

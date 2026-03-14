@@ -1,6 +1,11 @@
 package console
 
-import "testing"
+import (
+	"bufio"
+	"os"
+	"strings"
+	"testing"
+)
 
 func TestLineEditorBackspaceASCII(t *testing.T) {
 	editor := newLineEditor()
@@ -38,4 +43,61 @@ func TestLineEditorCtrlDEmptyReturnsEOF(t *testing.T) {
 	if !action.EOF {
 		t.Fatal("expected EOF action")
 	}
+}
+
+func TestSharedLineInputTryReadControlLineReadsBufferedLine(t *testing.T) {
+	file := openTempTTYLikeFile(t)
+	input := &SharedLineInput{
+		reader:          bufio.NewReader(strings.NewReader("/status\n")),
+		lineInput:       NewBufferedLineInput(nil),
+		file:            file,
+		stdinIsTerminal: true,
+		lease:           make(chan struct{}, 1),
+		ready: func(*os.File) bool {
+			return true
+		},
+	}
+	input.lease <- struct{}{}
+
+	line, ok, err := input.TryReadControlLine()
+	if err != nil {
+		t.Fatalf("try read control line: %v", err)
+	}
+	if !ok {
+		t.Fatal("expected control line to be available")
+	}
+	if line != "/status\n" {
+		t.Fatalf("unexpected line: %q", line)
+	}
+}
+
+func TestSharedLineInputTryReadControlLineReturnsWhenLeaseBusy(t *testing.T) {
+	file := openTempTTYLikeFile(t)
+	input := &SharedLineInput{
+		reader:          bufio.NewReader(strings.NewReader("/status\n")),
+		lineInput:       NewBufferedLineInput(nil),
+		file:            file,
+		stdinIsTerminal: true,
+		lease:           make(chan struct{}, 1),
+		ready: func(*os.File) bool {
+			return true
+		},
+	}
+
+	if _, ok, err := input.TryReadControlLine(); err != nil || ok {
+		t.Fatalf("expected busy lease to skip read, ok=%v err=%v", ok, err)
+	}
+}
+
+func openTempTTYLikeFile(t *testing.T) *os.File {
+	t.Helper()
+
+	file, err := os.CreateTemp(t.TempDir(), "stdin-ready")
+	if err != nil {
+		t.Fatalf("create temp file: %v", err)
+	}
+	t.Cleanup(func() {
+		file.Close()
+	})
+	return file
 }
