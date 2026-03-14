@@ -47,6 +47,9 @@ type catalog struct {
 	approvalReasonGitAddBroad        func(int) string
 	approvalReasonGitCommit          string
 	approvalReasonMalformedRequest   string
+	planHeader                       string
+	planStepRunning                  func(int, int, string) string
+	planStepCompleted                func(int, int, string) string
 	waitingForResponse               string
 	runningTool                      func(string) string
 	toolFailed                       func(string) string
@@ -131,10 +134,17 @@ var catalogs = map[string]catalog{
 		},
 		approvalReasonGitCommit:        "会基于当前已暂存内容创建新的 Git 提交。",
 		approvalReasonMalformedRequest: "工具参数不完整或无法解析，需要用户额外确认。",
-		waitingForResponse:             "正在等待模型响应...",
-		runningTool:                    func(name string) string { return "正在执行工具: " + name },
-		toolFailed:                     func(name string) string { return "工具执行失败: " + name },
-		taskFailed:                     "本轮执行失败",
+		planHeader:                     "执行计划",
+		planStepRunning: func(index, total int, title string) string {
+			return fmt.Sprintf("计划步骤 %d/%d 进行中: %s", index, total, title)
+		},
+		planStepCompleted: func(index, total int, title string) string {
+			return fmt.Sprintf("计划步骤 %d/%d 已完成: %s", index, total, title)
+		},
+		waitingForResponse: "正在等待模型响应...",
+		runningTool:        func(name string) string { return "正在执行工具: " + name },
+		toolFailed:         func(name string) string { return "工具执行失败: " + name },
+		taskFailed:         "本轮执行失败",
 		failureReason: func(reason string) string {
 			if strings.TrimSpace(reason) == "" {
 				return ""
@@ -240,10 +250,17 @@ var catalogs = map[string]catalog{
 		},
 		approvalReasonGitCommit:        "This will create a new Git commit from the staged changes.",
 		approvalReasonMalformedRequest: "The tool arguments are incomplete or could not be parsed, so manual confirmation is required.",
-		waitingForResponse:             "Waiting for the model response...",
-		runningTool:                    func(name string) string { return "Running tool: " + name },
-		toolFailed:                     func(name string) string { return "Tool failed: " + name },
-		taskFailed:                     "The current turn failed",
+		planHeader:                     "Execution plan",
+		planStepRunning: func(index, total int, title string) string {
+			return fmt.Sprintf("Plan step %d/%d in progress: %s", index, total, title)
+		},
+		planStepCompleted: func(index, total int, title string) string {
+			return fmt.Sprintf("Plan step %d/%d completed: %s", index, total, title)
+		},
+		waitingForResponse: "Waiting for the model response...",
+		runningTool:        func(name string) string { return "Running tool: " + name },
+		toolFailed:         func(name string) string { return "Tool failed: " + name },
+		taskFailed:         "The current turn failed",
 		failureReason: func(reason string) string {
 			if strings.TrimSpace(reason) == "" {
 				return ""
@@ -450,6 +467,18 @@ func (m Messages) ApprovalReasonGitCommit() string {
 
 func (m Messages) ApprovalReasonMalformedRequest() string {
 	return m.catalog().approvalReasonMalformedRequest
+}
+
+func (m Messages) PlanHeader() string {
+	return m.catalog().planHeader
+}
+
+func (m Messages) PlanStepRunning(index, total int, title string) string {
+	return m.catalog().planStepRunning(index, total, title)
+}
+
+func (m Messages) PlanStepCompleted(index, total int, title string) string {
+	return m.catalog().planStepCompleted(index, total, title)
 }
 
 func (m Messages) WaitingForResponse() string {

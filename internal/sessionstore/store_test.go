@@ -17,6 +17,13 @@ func TestSaveRoundTrip(t *testing.T) {
 			SystemAdditions: map[string]string{
 				"conversation_summary": "summary",
 			},
+			PendingPlan: &agent.ExecutionPlan{
+				Raw: "1. Inspect repo\n2. Apply fix",
+				Steps: []agent.ExecutionPlanStep{
+					{Title: "Inspect repo", Status: "completed"},
+					{Title: "Apply fix", Status: "pending"},
+				},
+			},
 		},
 		ActiveSkills: []string{"backend-review"},
 	}
@@ -34,6 +41,9 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 	if got.Session.SystemAdditions["conversation_summary"] != "summary" {
 		t.Fatalf("unexpected system additions: %+v", got.Session.SystemAdditions)
+	}
+	if got.Session.PendingPlan == nil || len(got.Session.PendingPlan.Steps) != 2 {
+		t.Fatalf("unexpected pending plan: %+v", got.Session.PendingPlan)
 	}
 }
 

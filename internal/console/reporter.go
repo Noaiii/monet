@@ -94,6 +94,39 @@ func (r *EventReporter) WriteEvent(event agent.Event) error {
 
 func (r *EventReporter) renderLocked(event agent.Event) error {
 	switch event.Type {
+	case "plan_created":
+		if r.animator != nil {
+			r.animator.Stop()
+		}
+		r.closeStreamLocked()
+		if _, err := fmt.Fprintln(r.out, r.theme.Info(r.messages.PlanHeader())); err != nil {
+			return err
+		}
+		if strings.TrimSpace(event.Content) != "" {
+			if _, err := fmt.Fprintln(r.out, r.theme.Muted(event.Content)); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "plan_step_started":
+		if r.animator != nil {
+			r.animator.Stop()
+		}
+		r.closeStreamLocked()
+		if _, err := fmt.Fprintln(r.out, r.theme.Info(r.messages.PlanStepRunning(event.PlanIndex, event.PlanTotal, event.Content))); err != nil {
+			return err
+		}
+		if r.animator != nil {
+			r.animator.StartDelayed(r.messages.WaitingForResponse(), resumeAnimationDelay)
+		}
+		return nil
+	case "plan_step_completed":
+		if r.animator != nil {
+			r.animator.Stop()
+		}
+		r.closeStreamLocked()
+		_, err := fmt.Fprintln(r.out, r.theme.Success(r.messages.PlanStepCompleted(event.PlanIndex, event.PlanTotal, event.Content)))
+		return err
 	case "assistant_stream_start":
 		if r.animator != nil {
 			r.animator.Stop()
@@ -169,7 +202,7 @@ func (r *EventReporter) markActiveLocked(event agent.Event) {
 		return
 	}
 	switch event.Type {
-	case "assistant_stream_start", "assistant_stream_delta", "tool_call", "tool_result", "assistant_response", "model_response", "turn_error":
+	case "plan_created", "plan_step_started", "plan_step_completed", "assistant_stream_start", "assistant_stream_delta", "tool_call", "tool_result", "assistant_response", "model_response", "turn_error":
 		r.active = true
 		r.onActive()
 	}

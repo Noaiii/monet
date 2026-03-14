@@ -76,6 +76,7 @@ type Session struct {
 	messages            []llm.Message
 	systemAdditionOrder []string
 	systemAdditions     map[string]string
+	pendingPlan         *ExecutionPlan
 	approver            policy.Approver
 	lastTurnUsage       llm.Usage
 	cumulativeUsage     llm.Usage
@@ -86,6 +87,7 @@ type SessionState struct {
 	Messages            []llm.Message     `json:"messages"`
 	SystemAdditionOrder []string          `json:"system_addition_order"`
 	SystemAdditions     map[string]string `json:"system_additions"`
+	PendingPlan         *ExecutionPlan    `json:"pending_plan,omitempty"`
 	CumulativeUsage     llm.Usage         `json:"cumulative_usage,omitempty"`
 }
 
@@ -101,6 +103,8 @@ type Event struct {
 	Error           string          `json:"error,omitempty"`
 	Usage           *llm.Usage      `json:"usage,omitempty"`
 	CumulativeUsage *llm.Usage      `json:"cumulative_usage,omitempty"`
+	PlanIndex       int             `json:"plan_index,omitempty"`
+	PlanTotal       int             `json:"plan_total,omitempty"`
 }
 
 type EventSink interface {
@@ -122,6 +126,7 @@ func (a *Agent) NewSessionFromState(state SessionState) *Session {
 	session.messages = cloneMessages(state.Messages)
 	session.systemAdditionOrder = append([]string(nil), state.SystemAdditionOrder...)
 	session.systemAdditions = cloneStringMap(state.SystemAdditions)
+	session.pendingPlan = cloneExecutionPlan(state.PendingPlan)
 	session.cumulativeUsage = state.CumulativeUsage
 	if session.systemAdditions == nil {
 		session.systemAdditions = make(map[string]string)
@@ -153,7 +158,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 		Content: prompt,
 	})
 
-	result, nextMessages, turnUsage, err := s.runWithMessages(ctx, messages, s.systemPrompt())
+	result, nextMessages, turnUsage, err := s.runTurnWithPlanning(ctx, prompt, messages, s.systemPrompt())
 	s.lastTurnUsage = turnUsage
 	if !turnUsage.IsZero() {
 		s.cumulativeUsage = s.cumulativeUsage.Add(turnUsage)
@@ -163,6 +168,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 			Type:            "turn_error",
 			Turn:            s.turn,
 			Error:           err.Error(),
+			Content:         s.planProgressSummary(),
 			Usage:           usagePtr(turnUsage),
 			CumulativeUsage: usagePtr(s.cumulativeUsage),
 		})
@@ -224,6 +230,7 @@ func (s *Session) Snapshot() SessionState {
 		Messages:            cloneMessages(s.messages),
 		SystemAdditionOrder: append([]string(nil), s.systemAdditionOrder...),
 		SystemAdditions:     cloneStringMap(s.systemAdditions),
+		PendingPlan:         cloneExecutionPlan(s.pendingPlan),
 		CumulativeUsage:     s.cumulativeUsage,
 	}
 }
@@ -287,7 +294,54 @@ func (s *Session) CumulativeUsage() llm.Usage {
 	return s.cumulativeUsage
 }
 
-func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, systemPrompt string) (string, []llm.Message, llm.Usage, error) {
+func (s *Session) runTurnWithPlanning(ctx context.Context, prompt string, messages []llm.Message, systemPrompt string) (string, []llm.Message, llm.Usage, error) {
+	intent := detectPlanIntent(prompt, s.pendingPlan != nil)
+	if !intent.enabled {
+		return s.runWithMessages(ctx, messages, systemPrompt, runOptions{
+			AllowStreaming:        s.agent.enableStreaming,
+			EmitAssistantResponse: true,
+		})
+	}
+
+	if intent.executeExisting && s.pendingPlan != nil {
+		return s.executePlan(ctx, messages, systemPrompt, cloneExecutionPlan(s.pendingPlan))
+	}
+
+	plan, usage, err := s.generatePlan(ctx, messages, systemPrompt)
+	if err != nil {
+		if intent.explicit {
+			return "", nil, usage, err
+		}
+		result, nextMessages, execUsage, execErr := s.runWithMessages(ctx, messages, systemPrompt, runOptions{
+			AllowStreaming:        s.agent.enableStreaming,
+			EmitAssistantResponse: true,
+		})
+		return result, nextMessages, usage.Add(execUsage), execErr
+	}
+
+	if len(plan.Steps) < 2 && !intent.explicit {
+		result, nextMessages, execUsage, execErr := s.runWithMessages(ctx, messages, systemPrompt, runOptions{
+			AllowStreaming:        s.agent.enableStreaming,
+			EmitAssistantResponse: true,
+		})
+		return result, nextMessages, usage.Add(execUsage), execErr
+	}
+
+	plannedMessages := append(messages, llm.Message{
+		Role:    "assistant",
+		Content: plan.Raw,
+	})
+	s.pendingPlan = cloneExecutionPlan(plan)
+
+	if intent.planOnly {
+		return plan.Raw, plannedMessages, usage, nil
+	}
+
+	result, nextMessages, execUsage, execErr := s.executePlan(ctx, plannedMessages, systemPrompt, cloneExecutionPlan(plan))
+	return result, nextMessages, usage.Add(execUsage), execErr
+}
+
+func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, systemPrompt string, options runOptions) (string, []llm.Message, llm.Usage, error) {
 	if s.agent.client == nil {
 		return "", nil, llm.Usage{}, fmt.Errorf("client is nil")
 	}
@@ -303,7 +357,7 @@ func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, s
 			resp llm.Response
 			err  error
 		)
-		if s.agent.enableStreaming {
+		if options.AllowStreaming {
 			if streamingClient, ok := s.agent.client.(llm.StreamingClient); ok {
 				resp, err = s.streamModelResponse(ctx, streamingClient, req, step+1)
 			} else {
@@ -331,11 +385,13 @@ func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, s
 				Role:    "assistant",
 				Content: resp.Content,
 			})
-			s.recordEvent(Event{
-				Type:    "assistant_response",
-				Turn:    s.turn,
-				Content: resp.Content,
-			})
+			if options.EmitAssistantResponse {
+				s.recordEvent(Event{
+					Type:    "assistant_response",
+					Turn:    s.turn,
+					Content: resp.Content,
+				})
+			}
 			return resp.Content, messages, totalUsage, nil
 		}
 

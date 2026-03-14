@@ -132,3 +132,31 @@ func TestEventReporterUsesAnimatorForToolCalls(t *testing.T) {
 		t.Fatalf("expected animated single-line status instead of static line, got %q", out.String())
 	}
 }
+
+func TestEventReporterPrintsPlanEvents(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	events := []agent.Event{
+		{Type: "plan_created", Content: "1. 检查仓库\n2. 修改代码"},
+		{Type: "plan_step_started", PlanIndex: 1, PlanTotal: 2, Content: "检查仓库"},
+		{Type: "plan_step_completed", PlanIndex: 1, PlanTotal: 2, Content: "检查仓库"},
+	}
+
+	for _, event := range events {
+		if err := reporter.WriteEvent(event); err != nil {
+			t.Fatalf("write event: %v", err)
+		}
+	}
+
+	rendered := out.String()
+	for _, want := range []string{"执行计划", "1. 检查仓库", "计划步骤 1/2 进行中", "计划步骤 1/2 已完成"} {
+		if !bytes.Contains([]byte(rendered), []byte(want)) {
+			t.Fatalf("missing %q in %q", want, rendered)
+		}
+	}
+}

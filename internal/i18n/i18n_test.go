@@ -38,4 +38,10 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.ApprovalRequiredNonInteractive("apply_patch", "medium"); got != "apply_patch 需要审批（中风险）；请在交互模式下运行或传入 -auto-approve" {
 		t.Fatalf("unexpected approval required text: %q", got)
 	}
+	if got := msgs.PlanHeader(); got != "执行计划" {
+		t.Fatalf("unexpected plan header text: %q", got)
+	}
+	if got := msgs.PlanStepRunning(1, 3, "检查仓库"); got != "计划步骤 1/3 进行中: 检查仓库" {
+		t.Fatalf("unexpected running plan text: %q", got)
+	}
 }

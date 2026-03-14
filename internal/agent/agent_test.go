@@ -377,6 +377,120 @@ func TestSessionStreamsAssistantResponseEvents(t *testing.T) {
 	}
 }
 
+func TestSessionPlanOnlyStoresPendingPlan(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修改代码\n3. 运行测试"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	result, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败")
+	if err != nil {
+		t.Fatalf("run turn: %v", err)
+	}
+
+	if result != "1. 检查仓库\n2. 修改代码\n3. 运行测试" {
+		t.Fatalf("unexpected plan result: %q", result)
+	}
+	if session.pendingPlan == nil || len(session.pendingPlan.Steps) != 3 {
+		t.Fatalf("expected pending plan, got %+v", session.pendingPlan)
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+	if len(session.messages) == 0 || session.messages[len(session.messages)-1].Content != result {
+		t.Fatalf("expected plan to be kept in history, got %+v", session.messages)
+	}
+}
+
+func TestSessionExecutesPendingPlan(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修改代码"},
+			{Content: "已完成检查"},
+			{Content: "已完成修改"},
+			{Content: "修复完成"},
+		},
+	}
+	sink := &fakeEventSink{}
+
+	runner := New(Config{
+		RootDir:   ".",
+		MaxSteps:  4,
+		Client:    client,
+		EventSink: sink,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败"); err != nil {
+		t.Fatalf("plan turn: %v", err)
+	}
+
+	result, err := session.RunTurn(context.Background(), "按计划执行")
+	if err != nil {
+		t.Fatalf("execute plan turn: %v", err)
+	}
+
+	if result != "修复完成" {
+		t.Fatalf("unexpected execution result: %q", result)
+	}
+	if session.pendingPlan != nil {
+		t.Fatalf("expected pending plan to be cleared, got %+v", session.pendingPlan)
+	}
+	if len(client.requests) != 4 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+
+	var types []string
+	for _, event := range sink.events {
+		types = append(types, event.Type)
+	}
+	joined := strings.Join(types, ",")
+	for _, want := range []string{"plan_created", "plan_step_started", "plan_step_completed", "assistant_response"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing event %q in %q", want, joined)
+		}
+	}
+}
+
+func TestSessionSnapshotRestoresPendingPlan(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修改代码"},
+			{Content: "已完成检查"},
+			{Content: "已完成修改"},
+			{Content: "修复完成"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败"); err != nil {
+		t.Fatalf("plan turn: %v", err)
+	}
+
+	restored := runner.NewSessionFromState(session.Snapshot())
+	result, err := restored.RunTurn(context.Background(), "按计划执行")
+	if err != nil {
+		t.Fatalf("execute restored plan: %v", err)
+	}
+	if result != "修复完成" {
+		t.Fatalf("unexpected restored execution result: %q", result)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request
