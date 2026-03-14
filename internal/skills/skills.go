@@ -13,6 +13,7 @@ type Skill struct {
 	Path        string
 	Description string
 	Prompt      string
+	Resources   []string
 }
 
 type Store struct {
@@ -75,11 +76,16 @@ func (s *Store) Load(name string) (Skill, error) {
 	}
 
 	description := extractDescription(prompt)
+	resources, err := listSkillResources(skillDir)
+	if err != nil {
+		return Skill{}, fmt.Errorf("list skill %q resources: %w", name, err)
+	}
 	return Skill{
 		Name:        name,
 		Path:        docPath,
 		Description: description,
 		Prompt:      prompt,
+		Resources:   resources,
 	}, nil
 }
 
@@ -95,6 +101,12 @@ func BuildPrompt(skills []Skill) string {
 		section += "Path: " + filepath.ToSlash(skill.Path) + "\n"
 		if skill.Description != "" {
 			section += "Summary: " + skill.Description + "\n"
+		}
+		if len(skill.Resources) > 0 {
+			section += "Resources:\n"
+			for _, resource := range skill.Resources {
+				section += "- " + filepath.ToSlash(resource) + "\n"
+			}
 		}
 		section += "\n" + skill.Prompt
 		sections = append(sections, strings.TrimSpace(section))
@@ -118,4 +130,37 @@ func extractDescription(prompt string) string {
 		return trimmed
 	}
 	return ""
+}
+
+func listSkillResources(skillDir string) ([]string, error) {
+	var out []string
+	for _, section := range []string{"references", "scripts", "assets"} {
+		base := filepath.Join(skillDir, section)
+		if _, err := os.Stat(base); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+
+		err := filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(skillDir, path)
+			if err != nil {
+				return err
+			}
+			out = append(out, rel)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }

@@ -140,6 +140,9 @@ Example:
 skills/
   backend-review/
     SKILL.md
+    references/
+    scripts/
+    assets/
 ```
 
 One-shot activation:
@@ -155,6 +158,11 @@ Interactive commands:
 - `/skill use <name>`
 - `/skill clear`
 
+On-demand skill resource tools:
+
+- `list_skill_resources`
+- `read_skill_resource`
+
 ## Approvals
 
 `apply_patch`, `run_command`, `git_add`, and `git_commit` now go through an approval layer.
@@ -168,6 +176,8 @@ Interactive commands:
 - `list_files`
 - `read_file`
 - `search_text`
+- `list_skill_resources`
+- `read_skill_resource`
 - `git_status`
 - `git_diff`
 - `git_add`

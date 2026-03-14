@@ -137,8 +137,8 @@ Current behavior:
 - skills are activated explicitly through `-skill` or `/skill use <name>`
 - a skill is currently defined by `skills/<name>/SKILL.md`
 - active skills are injected into the session system prompt
-
-This is intentionally the smallest useful skill model. It does not yet load references, scripts, or assets on demand.
+- the injected skill prompt includes a lightweight resource manifest for `references/`, `scripts/`, and `assets/`
+- skill resources can be listed and read on demand through dedicated tools
 
 ### Policy Layer
 
@@ -258,6 +258,8 @@ Current tools:
 - `list_files`
 - `read_file`
 - `search_text`
+- `list_skill_resources`
+- `read_skill_resource`
 - `git_status`
 - `git_diff`
 - `git_add`

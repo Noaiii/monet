@@ -11,6 +11,7 @@ func TestStoreListAndLoad(t *testing.T) {
 	root := t.TempDir()
 	mustWriteSkill(t, root, "backend-review", "# Backend Review\n\nReview backend changes carefully.")
 	mustWriteSkill(t, root, "frontend-review", "# Frontend Review\n\nReview UI and UX impact.")
+	mustWriteSkillResource(t, root, "backend-review", "references/api.md", "API docs")
 
 	store := NewStore(root)
 	got, err := store.List()
@@ -34,6 +35,9 @@ func TestStoreListAndLoad(t *testing.T) {
 	if !strings.Contains(skill.Prompt, "Review backend changes carefully.") {
 		t.Fatalf("unexpected prompt: %q", skill.Prompt)
 	}
+	if len(skill.Resources) != 1 || skill.Resources[0] != filepath.Join("references", "api.md") {
+		t.Fatalf("unexpected resources: %+v", skill.Resources)
+	}
 }
 
 func TestBuildPrompt(t *testing.T) {
@@ -43,6 +47,7 @@ func TestBuildPrompt(t *testing.T) {
 			Path:        "/tmp/skills/backend-review/SKILL.md",
 			Description: "Backend Review",
 			Prompt:      "# Backend Review\n\nReview backend changes carefully.",
+			Resources:   []string{"references/api.md", "scripts/check.sh"},
 		},
 	})
 
@@ -55,6 +60,9 @@ func TestBuildPrompt(t *testing.T) {
 	if !strings.Contains(out, "Review backend changes carefully.") {
 		t.Fatalf("missing skill body: %s", out)
 	}
+	if !strings.Contains(out, "references/api.md") || !strings.Contains(out, "scripts/check.sh") {
+		t.Fatalf("missing resource list: %s", out)
+	}
 }
 
 func mustWriteSkill(t *testing.T, root, name, content string) {
@@ -66,5 +74,17 @@ func mustWriteSkill(t *testing.T, root, name, content string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
 		t.Fatalf("write skill: %v", err)
+	}
+}
+
+func mustWriteSkillResource(t *testing.T, root, name, relPath, content string) {
+	t.Helper()
+
+	path := filepath.Join(root, name, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir resource dir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write resource: %v", err)
 	}
 }

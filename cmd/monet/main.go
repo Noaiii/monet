@@ -86,7 +86,7 @@ func run() error {
 	}
 
 	client := openai.NewClient(*baseURL, *apiKey, *model, time.Duration(*reqTimeout)*time.Second)
-	agentTools := tools.Default(workspaceRoot, *allowShell)
+	agentTools := tools.Default(workspaceRoot, skillRoot, *allowShell)
 	eventSink := agent.NewMultiEventSink(
 		logger,
 		func() agent.EventSink {
