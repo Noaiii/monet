@@ -191,3 +191,165 @@ func trimGitOutput(s string) string {
 	}
 	return s[:maxGitOutputBytes] + "\n[truncated]"
 }
+
+type gitAddTool struct {
+	root string
+}
+
+func NewGitAddTool(root string) Tool {
+	return &gitAddTool{root: root}
+}
+
+func (t *gitAddTool) Definition() llm.ToolDef {
+	return llm.ToolDef{
+		Name:        "git_add",
+		Description: "Stage specific files or directories inside the workspace.",
+		JSONSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"paths": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type": "string",
+					},
+					"description": "One or more file or directory paths relative to the workspace root.",
+				},
+			},
+			"required": []string{"paths"},
+		},
+	}
+}
+
+func (t *gitAddTool) Call(ctx context.Context, args json.RawMessage) (string, error) {
+	var input struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.Unmarshal(args, &input); err != nil {
+		return "", fmt.Errorf("decode args: %w", err)
+	}
+
+	paths, err := gitScopePaths(t.root, input.Paths)
+	if err != nil {
+		return "", err
+	}
+
+	addArgs := append([]string{"add", "--"}, paths...)
+	if _, err := runGit(ctx, t.root, addArgs...); err != nil {
+		return "", err
+	}
+
+	statArgs := append([]string{"diff", "--cached", "--stat", "--"}, paths...)
+	stat, err := runGit(ctx, t.root, statArgs...)
+	if err != nil {
+		return "", err
+	}
+
+	if strings.TrimSpace(stat) == "" {
+		return "staged paths: " + strings.Join(paths, ", "), nil
+	}
+	return "staged paths: " + strings.Join(paths, ", ") + "\n" + stat, nil
+}
+
+type gitCommitTool struct {
+	root string
+}
+
+func NewGitCommitTool(root string) Tool {
+	return &gitCommitTool{root: root}
+}
+
+func (t *gitCommitTool) Definition() llm.ToolDef {
+	return llm.ToolDef{
+		Name:        "git_commit",
+		Description: "Create a git commit from already staged changes in the workspace root repository.",
+		JSONSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"message": map[string]any{
+					"type":        "string",
+					"description": "Commit message to use.",
+				},
+			},
+			"required": []string{"message"},
+		},
+	}
+}
+
+func (t *gitCommitTool) Call(ctx context.Context, args json.RawMessage) (string, error) {
+	var input struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(args, &input); err != nil {
+		return "", fmt.Errorf("decode args: %w", err)
+	}
+	if strings.TrimSpace(input.Message) == "" {
+		return "", fmt.Errorf("commit message is required")
+	}
+
+	prefix, err := gitWorkspacePrefix(ctx, t.root)
+	if err != nil {
+		return "", err
+	}
+	if prefix != "" {
+		return "", fmt.Errorf("git_commit requires the workspace root to be the git repository root")
+	}
+
+	stagedSummary, err := runGit(ctx, t.root, "diff", "--cached", "--stat", "--", ".")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(stagedSummary) == "" {
+		return "", fmt.Errorf("no staged changes to commit")
+	}
+
+	if _, err := runGit(ctx, t.root, "commit", "--message", input.Message, "--no-gpg-sign"); err != nil {
+		return "", err
+	}
+
+	hash, err := runGit(ctx, t.root, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return "", err
+	}
+
+	return strings.Join([]string{
+		"commit: " + hash,
+		"message: " + input.Message,
+		"summary:",
+		stagedSummary,
+	}, "\n"), nil
+}
+
+func gitWorkspacePrefix(ctx context.Context, root string) (string, error) {
+	out, err := runGit(ctx, root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func gitScopePaths(root string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("at least one path is required")
+	}
+
+	out := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		if strings.TrimSpace(path) == "" {
+			continue
+		}
+		_, rel, err := resolvePath(root, path)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := seen[rel]; ok {
+			continue
+		}
+		seen[rel] = struct{}{}
+		out = append(out, rel)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("at least one path is required")
+	}
+	return out, nil
+}

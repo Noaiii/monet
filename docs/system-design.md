@@ -225,6 +225,8 @@ Current tools:
 - `search_text`
 - `git_status`
 - `git_diff`
+- `git_add`
+- `git_commit`
 - `apply_patch`
 - `run_command`
 
@@ -297,15 +299,18 @@ This is useful for build, test, and inspection loops, but it is not yet approval
 
 Location: `internal/tools/git.go`
 
-`git_status` and `git_diff` provide read-only Git inspection for the current workspace.
+`git_status`, `git_diff`, `git_add`, and `git_commit` provide Git-aware workflow support for the current workspace.
 
 Current behavior:
 
-- both commands execute `git` in the workspace root
-- both commands can be limited to a file or subdirectory inside the workspace
+- all Git commands execute `git` in the workspace root
+- `git_status` and `git_diff` can be limited to a file or subdirectory inside the workspace
 - `git_diff` supports staged and unstaged views
+- `git_add` stages only explicit workspace paths
+- `git_commit` operates only when the workspace root is the repository root
 - Git output is truncated to avoid blowing up context
 - non-repository workspaces return a clear error
+- `git_add` and `git_commit` are approval-gated
 
 ## Request and Message Flow
 

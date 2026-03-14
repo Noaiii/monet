@@ -68,3 +68,14 @@ func TestCLIApproverDenies(t *testing.T) {
 		t.Fatal("expected deny error")
 	}
 }
+
+func TestCLIApproverRejectsNonInteractiveGitMutation(t *testing.T) {
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, false, messages)
+	if err := approver.Approve(context.Background(), Request{ToolName: "git_commit"}); err == nil {
+		t.Fatal("expected approval error")
+	}
+}

@@ -131,7 +131,7 @@ Interactive commands:
 
 ## Approvals
 
-`apply_patch` and `run_command` now go through an approval layer.
+`apply_patch`, `run_command`, `git_add`, and `git_commit` now go through an approval layer.
 
 - In interactive mode, Monet will ask before executing them.
 - You can answer `y`, `n`, or `a` to always allow that tool for the current session.
@@ -144,10 +144,14 @@ Interactive commands:
 - `search_text`
 - `git_status`
 - `git_diff`
+- `git_add`
+- `git_commit`
 - `apply_patch`
 - `run_command` when `-allow-shell` is enabled
 
 `git_status` and `git_diff` are read-only and stay scoped to the current workspace path.
+`git_add` stages only explicit workspace paths.
+`git_commit` commits already staged changes and currently requires the workspace root to be the repository root.
 
 ## Patch Format
 

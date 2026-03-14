@@ -94,7 +94,7 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 
 func requiresApproval(toolName string) bool {
 	switch toolName {
-	case "apply_patch", "run_command":
+	case "apply_patch", "run_command", "git_add", "git_commit":
 		return true
 	default:
 		return false
@@ -116,6 +116,20 @@ func summarizeRequest(req Request) string {
 		}
 		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Patch) != "" {
 			return "Patch preview:\n" + previewPatch(input.Patch)
+		}
+	case "git_add":
+		var input struct {
+			Paths []string `json:"paths"`
+		}
+		if err := json.Unmarshal(req.Args, &input); err == nil && len(input.Paths) > 0 {
+			return "Paths: " + strings.Join(input.Paths, ", ")
+		}
+	case "git_commit":
+		var input struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Message) != "" {
+			return "Commit message: " + input.Message
 		}
 	}
 

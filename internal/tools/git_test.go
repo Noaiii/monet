@@ -102,6 +102,87 @@ func TestGitToolsRejectNonRepository(t *testing.T) {
 	if _, err := callTool(t, diffTool, map[string]any{}); err == nil {
 		t.Fatal("expected non-repo diff call to fail")
 	}
+
+	addTool := NewGitAddTool(root)
+	if _, err := callTool(t, addTool, map[string]any{"paths": []string{"app.txt"}}); err == nil {
+		t.Fatal("expected non-repo add call to fail")
+	}
+
+	commitTool := NewGitCommitTool(root)
+	if _, err := callTool(t, commitTool, map[string]any{"message": "test"}); err == nil {
+		t.Fatal("expected non-repo commit call to fail")
+	}
+}
+
+func TestGitAddStagesPaths(t *testing.T) {
+	root := initGitRepo(t)
+	writeRepoFile(t, root, "app.txt", "hello\n")
+
+	tool := NewGitAddTool(root)
+	out, err := callTool(t, tool, map[string]any{
+		"paths": []string{"app.txt"},
+	})
+	if err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+
+	if !strings.Contains(out, "app.txt") {
+		t.Fatalf("expected staged path summary, got: %s", out)
+	}
+
+	status := gitOutput(t, root, "status", "--short")
+	if !strings.Contains(status, "A  app.txt") {
+		t.Fatalf("expected staged file in git status, got: %s", status)
+	}
+}
+
+func TestGitCommitCreatesCommitFromStagedChanges(t *testing.T) {
+	root := initGitRepo(t)
+	writeRepoFile(t, root, "app.txt", "hello\n")
+	runGitCommand(t, root, "add", "app.txt")
+
+	tool := NewGitCommitTool(root)
+	out, err := callTool(t, tool, map[string]any{
+		"message": "Add app file",
+	})
+	if err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+
+	if !strings.Contains(out, "message: Add app file") {
+		t.Fatalf("expected commit message in output, got: %s", out)
+	}
+
+	log := gitOutput(t, root, "log", "--oneline", "-1")
+	if !strings.Contains(log, "Add app file") {
+		t.Fatalf("expected commit in log, got: %s", log)
+	}
+}
+
+func TestGitCommitRejectsWithoutStagedChanges(t *testing.T) {
+	root := initGitRepo(t)
+
+	tool := NewGitCommitTool(root)
+	if _, err := callTool(t, tool, map[string]any{
+		"message": "No changes",
+	}); err == nil {
+		t.Fatal("expected empty commit to fail")
+	}
+}
+
+func TestGitCommitRejectsWhenWorkspaceIsRepoSubdirectory(t *testing.T) {
+	repoRoot := initGitRepo(t)
+	subdir := filepath.Join(repoRoot, "sub")
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
+		t.Fatalf("mkdir subdir: %v", err)
+	}
+
+	tool := NewGitCommitTool(subdir)
+	if _, err := callTool(t, tool, map[string]any{
+		"message": "Should fail",
+	}); err == nil {
+		t.Fatal("expected subdirectory workspace commit to fail")
+	}
 }
 
 func callTool(t *testing.T, tool Tool, input map[string]any) (string, error) {
@@ -133,6 +214,18 @@ func runGitCommand(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
 	}
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
+	}
+	return string(out)
 }
 
 func writeRepoFile(t *testing.T, root, relPath, content string) {
