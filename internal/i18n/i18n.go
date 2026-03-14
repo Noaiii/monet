@@ -171,6 +171,13 @@ func (m Messages) WaitingForResponse() string {
 	return "Waiting for the model response..."
 }
 
+func (m Messages) RunningTool(name string) string {
+	if m.Language == "zh" {
+		return "正在执行工具: " + name
+	}
+	return "Running tool: " + name
+}
+
 func normalize(language string) string {
 	language = strings.TrimSpace(strings.ToLower(language))
 	switch {

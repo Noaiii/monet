@@ -226,6 +226,7 @@ Current behavior:
 - `-log-file` enables append-only task logs
 - the agent emits structured events through a lightweight sink interface
 - the default logger writes one JSON object per line for easy grep and offline analysis
+- interactive mode can attach a console reporter to the same event stream for live tool progress output
 
 ### LLM Provider Layer
 

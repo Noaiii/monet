@@ -64,6 +64,7 @@ If `-prompt` is omitted and there is no positional prompt argument, `monet` beha
 - when stdin is a terminal, it enters interactive mode
 - when stdin is piped, it reads the piped content as a one-shot prompt
 - in interactive mode, Monet prints a waiting notice if the model response is slow
+- in interactive mode, Monet also shows tool execution progress lines during long tasks
 
 Useful flags:
 
@@ -126,6 +127,8 @@ Monet can write JSONL task logs for later inspection.
 
 - `-log-file <path>` appends structured events to a log file
 - current events include user turns, tool calls, tool results, and assistant responses
+
+The same event stream now also drives interactive progress output for tool calls.
 
 ## Skills
 

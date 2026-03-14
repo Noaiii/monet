@@ -1,0 +1,29 @@
+package console
+
+import (
+	"bytes"
+	"testing"
+
+	"monet/internal/agent"
+	"monet/internal/i18n"
+)
+
+func TestEventReporterPrintsToolCalls(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages)
+	if err := reporter.WriteEvent(agent.Event{
+		Type:     "tool_call",
+		ToolName: "read_file",
+	}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	if got := out.String(); got == "" || !bytes.Contains([]byte(got), []byte("read_file")) {
+		t.Fatalf("unexpected output: %q", got)
+	}
+}

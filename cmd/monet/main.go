@@ -70,6 +70,7 @@ func run() error {
 	sessionPath := sessionstore.ResolvePath(workspaceRoot, *sessionFile)
 	logPath := resolveOptionalPath(workspaceRoot, *logFile)
 	stdinReader := bufio.NewReader(os.Stdin)
+	stdinIsTerminal := isTerminal(os.Stdin)
 	messages, err := i18n.New(*language)
 	if err != nil {
 		return err
@@ -86,7 +87,15 @@ func run() error {
 
 	client := openai.NewClient(*baseURL, *apiKey, *model, time.Duration(*reqTimeout)*time.Second)
 	agentTools := tools.Default(workspaceRoot, *allowShell)
-	stdinIsTerminal := isTerminal(os.Stdin)
+	eventSink := agent.NewMultiEventSink(
+		logger,
+		func() agent.EventSink {
+			if invocation.Mode == modeInteractive && stdinIsTerminal {
+				return console.NewEventReporter(os.Stdout, messages)
+			}
+			return nil
+		}(),
+	)
 	runner := agent.New(agent.Config{
 		RootDir:                   workspaceRoot,
 		MaxSteps:                  *maxSteps,
@@ -94,7 +103,7 @@ func run() error {
 		OutputLanguageInstruction: messages.AssistantLanguageInstruction(),
 		Client:                    client,
 		Tools:                     agentTools,
-		EventSink:                 logger,
+		EventSink:                 eventSink,
 		ApproverFactory: func() policy.Approver {
 			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove, messages)
 		},
