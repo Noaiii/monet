@@ -110,7 +110,7 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, nil, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, nil, "", messages, theme, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, nil, "", messages, theme, nil, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, nil, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}

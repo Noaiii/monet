@@ -68,6 +68,84 @@ func TestCreateAllowsMissingUsage(t *testing.T) {
 	}
 }
 
+func TestCreateStreamParsesContentAndUsage(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+				`data: {"choices":[{"delta":{"role":"assistant","content":"hel"}}]}`,
+				``,
+				`data: {"choices":[{"delta":{"content":"lo"}}]}`,
+				``,
+				`data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"))),
+		}, nil
+	})
+
+	var chunks []string
+	resp, err := client.CreateStream(context.Background(), llm.Request{
+		Messages: []llm.Message{
+			{Role: "user", Content: "hello"},
+		},
+	}, func(chunk llm.StreamChunk) error {
+		chunks = append(chunks, chunk.Content)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("create stream: %v", err)
+	}
+	if resp.Content != "hello" {
+		t.Fatalf("unexpected content: %q", resp.Content)
+	}
+	if got := strings.Join(chunks, ""); got != "hello" {
+		t.Fatalf("unexpected chunks: %q", got)
+	}
+	if resp.Usage.TotalTokens != 17 {
+		t.Fatalf("unexpected usage: %+v", resp.Usage)
+	}
+}
+
+func TestCreateStreamParsesToolCalls(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+				`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\""}}]}}]}`,
+				``,
+				`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"README.md\"}"}}]},"finish_reason":"tool_calls"}]}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"))),
+		}, nil
+	})
+
+	resp, err := client.CreateStream(context.Background(), llm.Request{
+		Messages: []llm.Message{
+			{Role: "user", Content: "inspect"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("create stream: %v", err)
+	}
+	if len(resp.ToolCalls) != 1 {
+		t.Fatalf("unexpected tool call count: %d", len(resp.ToolCalls))
+	}
+	if resp.ToolCalls[0].Name != "read_file" {
+		t.Fatalf("unexpected tool name: %+v", resp.ToolCalls[0])
+	}
+	if got := string(resp.ToolCalls[0].Arguments); got != `{"path":"README.md"}` {
+		t.Fatalf("unexpected tool args: %q", got)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {

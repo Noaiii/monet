@@ -329,6 +329,54 @@ func TestSessionEmitsEventsForTurnsAndTools(t *testing.T) {
 	}
 }
 
+func TestSessionStreamsAssistantResponseEvents(t *testing.T) {
+	client := &fakeStreamingClient{
+		chunks: [][]string{
+			{"hello", " world"},
+		},
+		responses: []llm.Response{
+			{
+				Content: "hello world",
+				Usage:   llm.Usage{InputTokens: 4, OutputTokens: 2, TotalTokens: 6},
+			},
+		},
+	}
+	sink := &fakeEventSink{}
+
+	runner := New(Config{
+		RootDir:         ".",
+		MaxSteps:        4,
+		EnableStreaming: true,
+		Client:          client,
+		EventSink:       sink,
+	})
+
+	if _, err := runner.Run(context.Background(), "stream this"); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	var types []string
+	for _, event := range sink.events {
+		types = append(types, event.Type)
+	}
+	expected := []string{
+		"user_turn",
+		"assistant_stream_start",
+		"assistant_stream_delta",
+		"assistant_stream_delta",
+		"assistant_stream_end",
+		"model_response",
+		"assistant_response",
+		"turn_complete",
+	}
+	if strings.Join(types, ",") != strings.Join(expected, ",") {
+		t.Fatalf("unexpected event sequence: %v", types)
+	}
+	if sink.events[2].Content != "hello" || sink.events[3].Content != " world" {
+		t.Fatalf("unexpected stream chunks: %+v", sink.events)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request
@@ -336,6 +384,42 @@ type fakeClient struct {
 
 func (c *fakeClient) Create(_ context.Context, req llm.Request) (llm.Response, error) {
 	c.requests = append(c.requests, req)
+	if len(c.responses) == 0 {
+		return llm.Response{}, nil
+	}
+
+	resp := c.responses[0]
+	c.responses = c.responses[1:]
+	return resp, nil
+}
+
+type fakeStreamingClient struct {
+	responses []llm.Response
+	requests  []llm.Request
+	chunks    [][]string
+}
+
+func (c *fakeStreamingClient) Create(_ context.Context, req llm.Request) (llm.Response, error) {
+	c.requests = append(c.requests, req)
+	if len(c.responses) == 0 {
+		return llm.Response{}, nil
+	}
+
+	resp := c.responses[0]
+	c.responses = c.responses[1:]
+	return resp, nil
+}
+
+func (c *fakeStreamingClient) CreateStream(_ context.Context, req llm.Request, onChunk func(llm.StreamChunk) error) (llm.Response, error) {
+	c.requests = append(c.requests, req)
+	if len(c.chunks) > 0 {
+		for _, chunk := range c.chunks[0] {
+			if err := onChunk(llm.StreamChunk{Content: chunk}); err != nil {
+				return llm.Response{}, err
+			}
+		}
+		c.chunks = c.chunks[1:]
+	}
 	if len(c.responses) == 0 {
 		return llm.Response{}, nil
 	}

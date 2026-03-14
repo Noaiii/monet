@@ -18,6 +18,7 @@ type Config struct {
 	MaxSteps                  int
 	MaxHistoryMessages        int
 	OutputLanguageInstruction string
+	EnableStreaming           bool
 	Client                    llm.Client
 	Tools                     []tools.Tool
 	ApproverFactory           policy.Factory
@@ -29,6 +30,7 @@ type Agent struct {
 	maxSteps                  int
 	contextManager            *contextmgr.Manager
 	outputLanguageInstruction string
+	enableStreaming           bool
 	client                    llm.Client
 	tools                     map[string]tools.Tool
 	toolDefs                  []llm.ToolDef
@@ -56,6 +58,7 @@ func New(cfg Config) *Agent {
 		maxSteps:                  maxSteps,
 		contextManager:            contextmgr.New(cfg.MaxHistoryMessages),
 		outputLanguageInstruction: strings.TrimSpace(cfg.OutputLanguageInstruction),
+		enableStreaming:           cfg.EnableStreaming,
 		client:                    cfg.Client,
 		tools:                     toolMap,
 		toolDefs:                  toolDefs,
@@ -291,11 +294,24 @@ func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, s
 
 	totalUsage := llm.Usage{}
 	for step := 0; step < s.agent.maxSteps; step++ {
-		resp, err := s.agent.client.Create(ctx, llm.Request{
+		req := llm.Request{
 			SystemPrompt: systemPrompt,
 			Messages:     messages,
 			Tools:        s.agent.toolDefs,
-		})
+		}
+		var (
+			resp llm.Response
+			err  error
+		)
+		if s.agent.enableStreaming {
+			if streamingClient, ok := s.agent.client.(llm.StreamingClient); ok {
+				resp, err = s.streamModelResponse(ctx, streamingClient, req, step+1)
+			} else {
+				resp, err = s.agent.client.Create(ctx, req)
+			}
+		} else {
+			resp, err = s.agent.client.Create(ctx, req)
+		}
 		if err != nil {
 			return "", nil, totalUsage, err
 		}
@@ -339,6 +355,50 @@ func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, s
 	}
 
 	return "", nil, totalUsage, fmt.Errorf("maximum step count exceeded (%d)", s.agent.maxSteps)
+}
+
+func (s *Session) streamModelResponse(ctx context.Context, client llm.StreamingClient, req llm.Request, step int) (llm.Response, error) {
+	streamStarted := false
+	streamEnded := false
+	resp, err := client.CreateStream(ctx, req, func(chunk llm.StreamChunk) error {
+		if strings.TrimSpace(chunk.Content) == "" && chunk.Content == "" {
+			return nil
+		}
+		if !streamStarted {
+			streamStarted = true
+			s.recordEvent(Event{
+				Type: "assistant_stream_start",
+				Turn: s.turn,
+				Step: step,
+			})
+		}
+		s.recordEvent(Event{
+			Type:    "assistant_stream_delta",
+			Turn:    s.turn,
+			Step:    step,
+			Content: chunk.Content,
+		})
+		return nil
+	})
+	if streamStarted {
+		s.recordEvent(Event{
+			Type: "assistant_stream_end",
+			Turn: s.turn,
+			Step: step,
+		})
+		streamEnded = true
+	}
+	if err != nil {
+		if streamStarted && !streamEnded {
+			s.recordEvent(Event{
+				Type: "assistant_stream_end",
+				Turn: s.turn,
+				Step: step,
+			})
+		}
+		return llm.Response{}, err
+	}
+	return resp, nil
 }
 
 func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {

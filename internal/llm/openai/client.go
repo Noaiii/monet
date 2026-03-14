@@ -1,12 +1,14 @@
 package openai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -38,10 +40,12 @@ func NewClient(baseURL, apiKey, model string, requestTimeout time.Duration) *Cli
 }
 
 type chatRequest struct {
-	Model      string        `json:"model"`
-	Messages   []chatMessage `json:"messages"`
-	Tools      []chatTool    `json:"tools,omitempty"`
-	ToolChoice string        `json:"tool_choice,omitempty"`
+	Model         string             `json:"model"`
+	Messages      []chatMessage      `json:"messages"`
+	Tools         []chatTool         `json:"tools,omitempty"`
+	ToolChoice    string             `json:"tool_choice,omitempty"`
+	Stream        bool               `json:"stream,omitempty"`
+	StreamOptions *chatStreamOptions `json:"stream_options,omitempty"`
 }
 
 type chatMessage struct {
@@ -73,6 +77,10 @@ type chatFunctionCall struct {
 	Arguments string `json:"arguments"`
 }
 
+type chatStreamOptions struct {
+	IncludeUsage bool `json:"include_usage,omitempty"`
+}
+
 type chatResponse struct {
 	Choices []struct {
 		Message chatMessage `json:"message"`
@@ -88,6 +96,44 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
+type chatStreamResponse struct {
+	Choices []struct {
+		Delta struct {
+			Content   string               `json:"content"`
+			ToolCalls []chatStreamToolCall `json:"tool_calls"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage,omitempty"`
+	Error *struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	} `json:"error,omitempty"`
+}
+
+type chatStreamToolCall struct {
+	Index    int              `json:"index"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function chatFunctionCall `json:"function"`
+}
+
+type streamAccumulator struct {
+	content   strings.Builder
+	usage     llm.Usage
+	toolCalls map[int]*toolCallAccumulator
+}
+
+type toolCallAccumulator struct {
+	id        string
+	name      string
+	arguments strings.Builder
+}
+
 func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, error) {
 	if c.apiKey == "" {
 		return llm.Response{}, fmt.Errorf("OPENAI_API_KEY is not set")
@@ -99,34 +145,7 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 		return llm.Response{}, fmt.Errorf("model is empty")
 	}
 
-	payload := chatRequest{
-		Model:      c.model,
-		Messages:   make([]chatMessage, 0, len(req.Messages)+1),
-		Tools:      make([]chatTool, 0, len(req.Tools)),
-		ToolChoice: "auto",
-	}
-
-	if strings.TrimSpace(req.SystemPrompt) != "" {
-		payload.Messages = append(payload.Messages, chatMessage{
-			Role:    "system",
-			Content: req.SystemPrompt,
-		})
-	}
-
-	for _, msg := range req.Messages {
-		payload.Messages = append(payload.Messages, toChatMessage(msg))
-	}
-
-	for _, tool := range req.Tools {
-		payload.Tools = append(payload.Tools, chatTool{
-			Type: "function",
-			Function: chatFunction{
-				Name:        tool.Name,
-				Description: tool.Description,
-				Parameters:  tool.JSONSchema,
-			},
-		})
-	}
+	payload := buildChatRequest(c.model, req)
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -188,6 +207,254 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 	}
 
 	return out, nil
+}
+
+func (c *Client) CreateStream(ctx context.Context, req llm.Request, onChunk func(llm.StreamChunk) error) (llm.Response, error) {
+	if c.apiKey == "" {
+		return llm.Response{}, fmt.Errorf("OPENAI_API_KEY is not set")
+	}
+	if c.baseURL == "" {
+		return llm.Response{}, fmt.Errorf("base URL is empty")
+	}
+	if c.model == "" {
+		return llm.Response{}, fmt.Errorf("model is empty")
+	}
+
+	payload := buildChatRequest(c.model, req)
+	payload.Stream = true
+	payload.StreamOptions = &chatStreamOptions{IncludeUsage: true}
+
+	resp, err := c.sendStreamingRequest(ctx, payload)
+	if err != nil {
+		return llm.Response{}, err
+	}
+	defer resp.Body.Close()
+
+	return decodeStreamingResponse(resp.Body, onChunk)
+}
+
+func buildChatRequest(model string, req llm.Request) chatRequest {
+	payload := chatRequest{
+		Model:      model,
+		Messages:   make([]chatMessage, 0, len(req.Messages)+1),
+		Tools:      make([]chatTool, 0, len(req.Tools)),
+		ToolChoice: "auto",
+	}
+
+	if strings.TrimSpace(req.SystemPrompt) != "" {
+		payload.Messages = append(payload.Messages, chatMessage{
+			Role:    "system",
+			Content: req.SystemPrompt,
+		})
+	}
+
+	for _, msg := range req.Messages {
+		payload.Messages = append(payload.Messages, toChatMessage(msg))
+	}
+
+	for _, tool := range req.Tools {
+		payload.Tools = append(payload.Tools, chatTool{
+			Type: "function",
+			Function: chatFunction{
+				Name:        tool.Name,
+				Description: tool.Description,
+				Parameters:  tool.JSONSchema,
+			},
+		})
+	}
+	return payload
+}
+
+func (c *Client) sendStreamingRequest(ctx context.Context, payload chatRequest) (*http.Response, error) {
+	resp, body, err := c.doRequest(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 400 {
+		return resp, nil
+	}
+	resp.Body.Close()
+
+	message := strings.TrimSpace(string(body))
+	if payload.StreamOptions != nil && looksLikeUnsupportedStreamOptions(message) {
+		payload.StreamOptions = nil
+		retryResp, _, retryErr := c.doRequest(ctx, payload)
+		if retryErr != nil {
+			return nil, retryErr
+		}
+		if retryResp.StatusCode < 400 {
+			return retryResp, nil
+		}
+
+		retryBody, readErr := io.ReadAll(retryResp.Body)
+		retryResp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("read response: %w", readErr)
+		}
+		return nil, fmt.Errorf("provider error (%s): %s", retryResp.Status, strings.TrimSpace(string(retryBody)))
+	}
+
+	return nil, fmt.Errorf("provider error (%s): %s", resp.Status, message)
+}
+
+func (c *Client) doRequest(ctx context.Context, payload chatRequest) (*http.Response, []byte, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, fmt.Errorf("build request: %w", err)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	httpResp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, nil, fmt.Errorf("send request: %w", err)
+	}
+	if httpResp.StatusCode < 400 {
+		return httpResp, nil, nil
+	}
+
+	respBody, err := io.ReadAll(httpResp.Body)
+	if err != nil {
+		httpResp.Body.Close()
+		return nil, nil, fmt.Errorf("read response: %w", err)
+	}
+	return httpResp, respBody, nil
+}
+
+func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error) (llm.Response, error) {
+	reader := bufio.NewReader(body)
+	acc := streamAccumulator{
+		toolCalls: make(map[int]*toolCallAccumulator),
+	}
+	var eventLines []string
+
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return llm.Response{}, fmt.Errorf("read stream: %w", err)
+		}
+
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			done, procErr := processStreamEvent(eventLines, &acc, onChunk)
+			if procErr != nil {
+				return llm.Response{}, procErr
+			}
+			eventLines = nil
+			if done {
+				return acc.response(), nil
+			}
+		} else if strings.HasPrefix(trimmed, "data:") {
+			eventLines = append(eventLines, strings.TrimSpace(strings.TrimPrefix(trimmed, "data:")))
+		}
+
+		if err == io.EOF {
+			if len(eventLines) > 0 {
+				done, procErr := processStreamEvent(eventLines, &acc, onChunk)
+				if procErr != nil {
+					return llm.Response{}, procErr
+				}
+				if done {
+					return acc.response(), nil
+				}
+			}
+			return acc.response(), nil
+		}
+	}
+}
+
+func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm.StreamChunk) error) (bool, error) {
+	if len(lines) == 0 {
+		return false, nil
+	}
+
+	data := strings.Join(lines, "\n")
+	if data == "[DONE]" {
+		return true, nil
+	}
+
+	var resp chatStreamResponse
+	if err := json.Unmarshal([]byte(data), &resp); err != nil {
+		return false, fmt.Errorf("decode stream event: %w", err)
+	}
+	if resp.Error != nil {
+		return false, fmt.Errorf("provider error: %s", resp.Error.Message)
+	}
+	if resp.Usage != nil {
+		acc.usage = llm.Usage{
+			InputTokens:  resp.Usage.PromptTokens,
+			OutputTokens: resp.Usage.CompletionTokens,
+			TotalTokens:  resp.Usage.TotalTokens,
+		}
+	}
+
+	for _, choice := range resp.Choices {
+		if choice.Delta.Content != "" {
+			acc.content.WriteString(choice.Delta.Content)
+			if onChunk != nil {
+				if err := onChunk(llm.StreamChunk{Content: choice.Delta.Content}); err != nil {
+					return false, err
+				}
+			}
+		}
+		for _, toolCall := range choice.Delta.ToolCalls {
+			acc.addToolCall(toolCall)
+		}
+	}
+
+	return false, nil
+}
+
+func (a *streamAccumulator) addToolCall(call chatStreamToolCall) {
+	if a.toolCalls == nil {
+		a.toolCalls = make(map[int]*toolCallAccumulator)
+	}
+	entry, ok := a.toolCalls[call.Index]
+	if !ok {
+		entry = &toolCallAccumulator{}
+		a.toolCalls[call.Index] = entry
+	}
+	if call.ID != "" {
+		entry.id = call.ID
+	}
+	if call.Function.Name != "" {
+		entry.name = call.Function.Name
+	}
+	if call.Function.Arguments != "" {
+		entry.arguments.WriteString(call.Function.Arguments)
+	}
+}
+
+func (a *streamAccumulator) response() llm.Response {
+	resp := llm.Response{
+		Content:   a.content.String(),
+		Usage:     a.usage,
+		ToolCalls: make([]llm.ToolCall, 0, len(a.toolCalls)),
+	}
+	indices := make([]int, 0, len(a.toolCalls))
+	for index := range a.toolCalls {
+		indices = append(indices, index)
+	}
+	sort.Ints(indices)
+	for _, index := range indices {
+		entry := a.toolCalls[index]
+		resp.ToolCalls = append(resp.ToolCalls, llm.ToolCall{
+			ID:        entry.id,
+			Name:      entry.name,
+			Arguments: json.RawMessage(entry.arguments.String()),
+		})
+	}
+	return resp
+}
+
+func looksLikeUnsupportedStreamOptions(message string) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	return strings.Contains(message, "stream_options") || strings.Contains(message, "include_usage")
 }
 
 func toChatMessage(msg llm.Message) chatMessage {

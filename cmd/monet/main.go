@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"monet/internal/agent"
@@ -101,20 +102,20 @@ func run() error {
 		AllowShell:     *allowShell,
 		ChoicePrompter: choicePrompter,
 	})
+	var reporter *console.EventReporter
+	if invocation.Mode == modeInteractive && stdinIsTerminal {
+		reporter = console.NewEventReporter(os.Stdout, messages, theme)
+	}
 	eventSink := agent.NewMultiEventSink(
 		logger,
-		func() agent.EventSink {
-			if invocation.Mode == modeInteractive && stdinIsTerminal {
-				return console.NewEventReporter(os.Stdout, messages, theme)
-			}
-			return nil
-		}(),
+		reporter,
 	)
 	runner := agent.New(agent.Config{
 		RootDir:                   workspaceRoot,
 		MaxSteps:                  *maxSteps,
 		MaxHistoryMessages:        *maxHistory,
 		OutputLanguageInstruction: messages.AssistantLanguageInstruction(),
+		EnableStreaming:           reporter != nil && stdoutIsTerminal,
 		Client:                    client,
 		Tools:                     agentTools,
 		EventSink:                 eventSink,
@@ -137,7 +138,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, theme, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, theme, reporter, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := initialSession
 		if session == nil {
@@ -210,7 +211,7 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reporter *console.EventReporter, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
 	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages)
 	lineInput := console.NewLineInput(reader, inputFile, stdinIsTerminal)
 
@@ -269,8 +270,14 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 		}
 
 		stopWaiting := startWaitingNotice(out, messages, theme)
+		if reporter != nil {
+			reporter.BeginTurn(stopWaiting)
+		}
 		result, err := state.session.RunTurn(ctx, input)
 		stopWaiting()
+		if reporter != nil {
+			reporter.EndTurn()
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -282,6 +289,12 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			return err
 		}
 
+		if reporter != nil && reporter.StreamedAssistant() {
+			printUsageSummary(out, messages, theme, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+			fmt.Fprintln(out)
+			continue
+		}
+
 		printAssistantResult(out, messages, theme, result, state.session.LastTurnUsage(), state.session.CumulativeUsage())
 		if !strings.HasSuffix(result, "\n") {
 			fmt.Fprintln(out)
@@ -291,6 +304,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 func startWaitingNotice(out io.Writer, messages i18n.Messages, theme console.Theme) func() {
 	done := make(chan struct{})
+	var once sync.Once
 
 	go func() {
 		timer := time.NewTimer(300 * time.Millisecond)
@@ -304,7 +318,9 @@ func startWaitingNotice(out io.Writer, messages i18n.Messages, theme console.The
 	}()
 
 	return func() {
-		close(done)
+		once.Do(func() {
+			close(done)
+		})
 	}
 }
 
@@ -327,6 +343,10 @@ func printInteractiveHelp(out io.Writer, messages i18n.Messages) {
 func printAssistantResult(out io.Writer, messages i18n.Messages, theme console.Theme, result string, turnUsage, cumulativeUsage llm.Usage) {
 	fmt.Fprintln(out, theme.Assistant(messages.AssistantLabel()))
 	fmt.Fprintln(out, result)
+	printUsageSummary(out, messages, theme, turnUsage, cumulativeUsage)
+}
+
+func printUsageSummary(out io.Writer, messages i18n.Messages, theme console.Theme, turnUsage, cumulativeUsage llm.Usage) {
 	if turnUsage.IsZero() && cumulativeUsage.IsZero() {
 		return
 	}

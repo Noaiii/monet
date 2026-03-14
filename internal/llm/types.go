@@ -54,6 +54,15 @@ type Response struct {
 	Usage     Usage
 }
 
+type StreamChunk struct {
+	Content string
+}
+
 type Client interface {
 	Create(ctx context.Context, req Request) (Response, error)
+}
+
+type StreamingClient interface {
+	Client
+	CreateStream(ctx context.Context, req Request, onChunk func(StreamChunk) error) (Response, error)
 }
