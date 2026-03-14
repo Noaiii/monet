@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"monet/internal/agent"
+	"monet/internal/console"
 	"monet/internal/i18n"
 	"monet/internal/llm"
 	"monet/internal/skills"
@@ -76,11 +77,21 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
 	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
 
 	client := &stubClient{
 		responses: []llm.Response{
-			{Content: "第一轮回复"},
-			{Content: "第二轮回复"},
+			{
+				Content: "第一轮回复",
+				Usage:   llm.Usage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12},
+			},
+			{
+				Content: "第二轮回复",
+				Usage:   llm.Usage{InputTokens: 8, OutputTokens: 3, TotalTokens: 11},
+			},
 		},
 	}
 
@@ -99,7 +110,7 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -121,6 +132,9 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 	if !bytes.Contains([]byte(out), []byte("第二轮回复")) {
 		t.Fatalf("missing second response: %s", out)
 	}
+	if !bytes.Contains([]byte(out), []byte("Token 用量")) {
+		t.Fatalf("missing usage summary: %s", out)
+	}
 
 	if len(client.requests) != 2 {
 		t.Fatalf("unexpected request count: %d", len(client.requests))
@@ -134,6 +148,10 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
 	}
 
 	skillsRoot := t.TempDir()
@@ -158,7 +176,7 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, nil, "", messages, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, nil, "", messages, theme, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -183,6 +201,10 @@ func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
 	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
 
 	client := &stubClient{
 		delay: 350 * time.Millisecond,
@@ -204,7 +226,7 @@ func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, bufio.NewReader(input), nil, false, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}

@@ -15,7 +15,7 @@ func TestEventReporterPrintsToolCalls(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	reporter := NewEventReporter(&out, messages)
+	reporter := NewEventReporter(&out, messages, Theme{})
 	if err := reporter.WriteEvent(agent.Event{
 		Type:     "tool_call",
 		ToolName: "read_file",
@@ -24,6 +24,27 @@ func TestEventReporterPrintsToolCalls(t *testing.T) {
 	}
 
 	if got := out.String(); got == "" || !bytes.Contains([]byte(got), []byte("read_file")) {
+		t.Fatalf("unexpected output: %q", got)
+	}
+}
+
+func TestEventReporterPrintsToolFailures(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	if err := reporter.WriteEvent(agent.Event{
+		Type:     "tool_result",
+		ToolName: "run_command",
+		Error:    "boom",
+	}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	if got := out.String(); got == "" || !bytes.Contains([]byte(got), []byte("run_command")) {
 		t.Fatalf("unexpected output: %q", got)
 	}
 }

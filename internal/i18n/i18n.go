@@ -57,6 +57,13 @@ func (m Messages) SessionCleared() string {
 	return "Session cleared."
 }
 
+func (m Messages) AssistantLabel() string {
+	if m.Language == "zh" {
+		return "Monet"
+	}
+	return "Monet"
+}
+
 func (m Messages) HelpLines() []string {
 	if m.Language == "zh" {
 		return []string{
@@ -176,6 +183,36 @@ func (m Messages) RunningTool(name string) string {
 		return "正在执行工具: " + name
 	}
 	return "Running tool: " + name
+}
+
+func (m Messages) ToolFailed(name string) string {
+	if m.Language == "zh" {
+		return "工具执行失败: " + name
+	}
+	return "Tool failed: " + name
+}
+
+func (m Messages) UsageSummary(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal int) string {
+	if m.Language == "zh" {
+		return fmt.Sprintf(
+			"Token 用量: 本轮 输入 %d / 输出 %d / 总计 %d; 会话累计 输入 %d / 输出 %d / 总计 %d",
+			turnIn,
+			turnOut,
+			turnTotal,
+			sessionIn,
+			sessionOut,
+			sessionTotal,
+		)
+	}
+	return fmt.Sprintf(
+		"Token usage: turn in %d / out %d / total %d; session in %d / out %d / total %d",
+		turnIn,
+		turnOut,
+		turnTotal,
+		sessionIn,
+		sessionOut,
+		sessionTotal,
+	)
 }
 
 func normalize(language string) string {

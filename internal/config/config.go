@@ -11,6 +11,8 @@ type Env struct {
 	BaseURL           string
 	Model             string
 	Language          string
+	ColorMode         string
+	Theme             string
 	RequestTimeoutSec int
 }
 
@@ -20,6 +22,8 @@ func Load() Env {
 		BaseURL:           envOrDefault("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		Model:             envOrDefault("OPENAI_MODEL", "gpt-4.1-mini"),
 		Language:          envLanguage(),
+		ColorMode:         envOrDefault("MONET_COLOR", "auto"),
+		Theme:             envOrDefault("MONET_THEME", "default"),
 		RequestTimeoutSec: envIntOrDefault("OPENAI_REQUEST_TIMEOUT_SEC", 300),
 	}
 }

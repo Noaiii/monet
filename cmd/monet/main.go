@@ -17,6 +17,7 @@ import (
 	"monet/internal/config"
 	"monet/internal/console"
 	"monet/internal/i18n"
+	"monet/internal/llm"
 	openai "monet/internal/llm/openai"
 	"monet/internal/policy"
 	"monet/internal/sessionstore"
@@ -42,6 +43,8 @@ func run() error {
 		logFile     = flag.String("log-file", "", "optional JSONL task log file")
 		resume      = flag.Bool("resume", false, "resume from the existing session file")
 		language    = flag.String("lang", env.Language, "output language: zh or en")
+		colorMode   = flag.String("color", env.ColorMode, "color mode: auto, always, never")
+		themeName   = flag.String("theme", env.Theme, "interactive color theme: default, ocean, sunset")
 		prompt      = flag.String("prompt", "", "task prompt")
 		model       = flag.String("model", env.Model, "model name")
 		baseURL     = flag.String("base-url", env.BaseURL, "OpenAI-compatible API base URL")
@@ -71,7 +74,12 @@ func run() error {
 	logPath := resolveOptionalPath(workspaceRoot, *logFile)
 	stdinReader := bufio.NewReader(os.Stdin)
 	stdinIsTerminal := isTerminal(os.Stdin)
+	stdoutIsTerminal := isTerminal(os.Stdout)
 	messages, err := i18n.New(*language)
+	if err != nil {
+		return err
+	}
+	theme, err := console.NewTheme(*colorMode, *themeName, stdoutIsTerminal)
 	if err != nil {
 		return err
 	}
@@ -91,7 +99,7 @@ func run() error {
 		logger,
 		func() agent.EventSink {
 			if invocation.Mode == modeInteractive && stdinIsTerminal {
-				return console.NewEventReporter(os.Stdout, messages)
+				return console.NewEventReporter(os.Stdout, messages, theme)
 			}
 			return nil
 		}(),
@@ -123,7 +131,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, theme, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := initialSession
 		if session == nil {
@@ -196,18 +204,18 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
 	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages)
 	lineInput := console.NewLineInput(reader, inputFile, stdinIsTerminal)
 
-	printInteractiveBanner(out, messages, state.activeSkillNames())
+	printInteractiveBanner(out, messages, theme, state.activeSkillNames())
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 
-		line, err := lineInput.ReadLine("monet> ", out)
+		line, err := lineInput.ReadLine(theme.Prompt("monet> "), out)
 		if err == io.EOF {
 			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
@@ -244,7 +252,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 		handled, err := state.handleCommand(input, out)
 		if err != nil {
-			fmt.Fprintf(errOut, "error: %v\n\n", err)
+			printError(errOut, theme, err)
 			continue
 		}
 		if handled {
@@ -254,28 +262,28 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			continue
 		}
 
-		stopWaiting := startWaitingNotice(out, messages)
+		stopWaiting := startWaitingNotice(out, messages, theme)
 		result, err := state.session.RunTurn(ctx, input)
 		stopWaiting()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			fmt.Fprintf(errOut, "error: %v\n\n", err)
+			printError(errOut, theme, err)
 			continue
 		}
 		if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 			return err
 		}
 
-		fmt.Fprintln(out, result)
+		printAssistantResult(out, messages, theme, result, state.session.LastTurnUsage(), state.session.CumulativeUsage())
 		if !strings.HasSuffix(result, "\n") {
 			fmt.Fprintln(out)
 		}
 	}
 }
 
-func startWaitingNotice(out io.Writer, messages i18n.Messages) func() {
+func startWaitingNotice(out io.Writer, messages i18n.Messages, theme console.Theme) func() {
 	done := make(chan struct{})
 
 	go func() {
@@ -284,7 +292,7 @@ func startWaitingNotice(out io.Writer, messages i18n.Messages) func() {
 
 		select {
 		case <-timer.C:
-			fmt.Fprintln(out, messages.WaitingForResponse())
+			fmt.Fprintln(out, theme.Info(messages.WaitingForResponse()))
 		case <-done:
 		}
 	}()
@@ -294,11 +302,11 @@ func startWaitingNotice(out io.Writer, messages i18n.Messages) func() {
 	}
 }
 
-func printInteractiveBanner(out io.Writer, messages i18n.Messages, activeSkills []string) {
-	fmt.Fprintln(out, messages.InteractiveTitle())
-	fmt.Fprintln(out, messages.InteractiveIntro())
+func printInteractiveBanner(out io.Writer, messages i18n.Messages, theme console.Theme, activeSkills []string) {
+	fmt.Fprintln(out, theme.Title(messages.InteractiveTitle()))
+	fmt.Fprintln(out, theme.Muted(messages.InteractiveIntro()))
 	if len(activeSkills) > 0 {
-		fmt.Fprintln(out, messages.ActiveSkills(activeSkills))
+		fmt.Fprintln(out, theme.Info(messages.ActiveSkills(activeSkills)))
 	}
 	fmt.Fprintln(out)
 }
@@ -308,6 +316,26 @@ func printInteractiveHelp(out io.Writer, messages i18n.Messages) {
 		fmt.Fprintln(out, line)
 	}
 	fmt.Fprintln(out)
+}
+
+func printAssistantResult(out io.Writer, messages i18n.Messages, theme console.Theme, result string, turnUsage, cumulativeUsage llm.Usage) {
+	fmt.Fprintln(out, theme.Assistant(messages.AssistantLabel()))
+	fmt.Fprintln(out, result)
+	if turnUsage.IsZero() && cumulativeUsage.IsZero() {
+		return
+	}
+	fmt.Fprintln(out, theme.Usage(messages.UsageSummary(
+		turnUsage.InputTokens,
+		turnUsage.OutputTokens,
+		turnUsage.TotalTokens,
+		cumulativeUsage.InputTokens,
+		cumulativeUsage.OutputTokens,
+		cumulativeUsage.TotalTokens,
+	)))
+}
+
+func printError(out io.Writer, theme console.Theme, err error) {
+	fmt.Fprintf(out, "%s\n\n", theme.Error(fmt.Sprintf("error: %v", err)))
 }
 
 type interactiveState struct {

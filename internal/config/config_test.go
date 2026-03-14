@@ -34,3 +34,16 @@ func TestLoadParsesRequestTimeoutFromEnv(t *testing.T) {
 		t.Fatalf("expected request timeout 480, got %d", env.RequestTimeoutSec)
 	}
 }
+
+func TestLoadReadsColorAndThemeFromEnv(t *testing.T) {
+	t.Setenv("MONET_COLOR", "always")
+	t.Setenv("MONET_THEME", "sunset")
+
+	env := Load()
+	if env.ColorMode != "always" {
+		t.Fatalf("expected color mode always, got %q", env.ColorMode)
+	}
+	if env.Theme != "sunset" {
+		t.Fatalf("expected theme sunset, got %q", env.Theme)
+	}
+}
