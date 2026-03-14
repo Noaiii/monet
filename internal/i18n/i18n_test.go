@@ -32,4 +32,10 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.FailureReason("decode args"); got != "原因: decode args" {
 		t.Fatalf("unexpected failure reason: %q", got)
 	}
+	if got := msgs.ApprovalRisk("high"); got != "风险等级: 高" {
+		t.Fatalf("unexpected approval risk text: %q", got)
+	}
+	if got := msgs.ApprovalRequiredNonInteractive("apply_patch", "medium"); got != "apply_patch 需要审批（中风险）；请在交互模式下运行或传入 -auto-approve" {
+		t.Fatalf("unexpected approval required text: %q", got)
+	}
 }

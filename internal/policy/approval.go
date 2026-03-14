@@ -24,22 +24,22 @@ type Request struct {
 }
 
 type CLIApprover struct {
-	reader         *bufio.Reader
-	out            io.Writer
-	autoApprove    bool
-	interactive    bool
-	rememberByTool map[string]bool
-	messages       i18n.Messages
+	reader        *bufio.Reader
+	out           io.Writer
+	autoApprove   bool
+	interactive   bool
+	rememberByKey map[string]bool
+	messages      i18n.Messages
 }
 
 func NewCLIApprover(reader *bufio.Reader, out io.Writer, interactive bool, autoApprove bool, messages i18n.Messages) *CLIApprover {
 	return &CLIApprover{
-		reader:         reader,
-		out:            out,
-		autoApprove:    autoApprove,
-		interactive:    interactive,
-		rememberByTool: make(map[string]bool),
-		messages:       messages,
+		reader:        reader,
+		out:           out,
+		autoApprove:   autoApprove,
+		interactive:   interactive,
+		rememberByKey: make(map[string]bool),
+		messages:      messages,
 	}
 }
 
@@ -53,16 +53,27 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 	if a.autoApprove {
 		return nil
 	}
-	if a.rememberByTool[req.ToolName] {
+	assessment := Assess(a.messages, req)
+	rememberKey := assessment.RememberKey
+	if rememberKey == "" {
+		rememberKey = req.ToolName
+	}
+	if a.rememberByKey[rememberKey] {
 		return nil
 	}
 	if !a.interactive || a.reader == nil {
-		return errors.New(a.messages.ApprovalRequiredNonInteractive(req.ToolName))
+		return errors.New(a.messages.ApprovalRequiredNonInteractive(req.ToolName, assessment.Level))
 	}
 
 	for {
 		fmt.Fprintln(a.out, a.messages.ApproveTool(req.ToolName))
-		fmt.Fprintln(a.out, summarizeRequest(req))
+		fmt.Fprintln(a.out, a.messages.ApprovalRisk(assessment.Level))
+		if strings.TrimSpace(assessment.Reason) != "" {
+			fmt.Fprintln(a.out, a.messages.ApprovalReason(assessment.Reason))
+		}
+		if strings.TrimSpace(assessment.Summary) != "" {
+			fmt.Fprintln(a.out, a.messages.ApprovalSummary(assessment.Summary))
+		}
 		fmt.Fprint(a.out, a.messages.ApproveOptions())
 
 		line, err := a.reader.ReadString('\n')
@@ -78,7 +89,7 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 			fmt.Fprintln(a.out)
 			return errors.New(a.messages.ApprovalDenied(req.ToolName))
 		case "a", "always":
-			a.rememberByTool[req.ToolName] = true
+			a.rememberByKey[rememberKey] = true
 			fmt.Fprintln(a.out)
 			return nil
 		case "":
@@ -99,54 +110,4 @@ func requiresApproval(toolName string) bool {
 	default:
 		return false
 	}
-}
-
-func summarizeRequest(req Request) string {
-	switch req.ToolName {
-	case "run_command":
-		var input struct {
-			Command string `json:"command"`
-		}
-		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Command) != "" {
-			return "Command: " + input.Command
-		}
-	case "apply_patch":
-		var input struct {
-			Patch string `json:"patch"`
-		}
-		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Patch) != "" {
-			return "Patch preview:\n" + previewPatch(input.Patch)
-		}
-	case "git_add":
-		var input struct {
-			Paths []string `json:"paths"`
-		}
-		if err := json.Unmarshal(req.Args, &input); err == nil && len(input.Paths) > 0 {
-			return "Paths: " + strings.Join(input.Paths, ", ")
-		}
-	case "git_commit":
-		var input struct {
-			Message string `json:"message"`
-		}
-		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Message) != "" {
-			return "Commit message: " + input.Message
-		}
-	}
-
-	raw := strings.TrimSpace(string(req.Args))
-	if raw == "" {
-		return "No arguments."
-	}
-	if len(raw) > 400 {
-		raw = raw[:400] + "\n[truncated]"
-	}
-	return raw
-}
-
-func previewPatch(patch string) string {
-	lines := strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
-	if len(lines) > 12 {
-		lines = append(lines[:12], "[truncated]")
-	}
-	return strings.Join(lines, "\n")
 }

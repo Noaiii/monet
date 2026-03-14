@@ -26,9 +26,27 @@ type catalog struct {
 	unknownSkillSubcommand           func(string) string
 	approveTool                      func(string) string
 	approveOptions                   string
+	approvalRisk                     func(string) string
+	approvalSummary                  func(string) string
+	approvalReason                   func(string) string
 	approvalInputRetry               string
-	approvalRequiredNonInteractive   func(string) string
+	approvalRequiredNonInteractive   func(string, string) string
 	approvalDenied                   func(string) string
+	approvalCommand                  func(string) string
+	approvalPatchPreview             func(string) string
+	approvalPaths                    func(string) string
+	approvalCommitMessage            func(string) string
+	approvalNoArguments              string
+	approvalReasonReadOnlyCommand    string
+	approvalReasonCommandMayChange   string
+	approvalReasonDangerousCommand   func(string) string
+	approvalReasonPatchEditsFiles    func(int) string
+	approvalReasonPatchDeletesFiles  func(int) string
+	approvalReasonPatchTouchesMany   func(int) string
+	approvalReasonGitAddScoped       func(int) string
+	approvalReasonGitAddBroad        func(int) string
+	approvalReasonGitCommit          string
+	approvalReasonMalformedRequest   string
 	waitingForResponse               string
 	runningTool                      func(string) string
 	toolFailed                       func(string) string
@@ -78,17 +96,45 @@ var catalogs = map[string]catalog{
 		unknownSkillSubcommand: func(sub string) string {
 			return fmt.Sprintf("未知的 skill 子命令 %q", sub)
 		},
-		approveTool:        func(toolName string) string { return "是否批准执行 " + toolName + "？" },
-		approveOptions:     "[y]是 / [n]否 / [a]本会话始终允许: ",
-		approvalInputRetry: "请输入 y、n 或 a。",
-		approvalRequiredNonInteractive: func(toolName string) string {
-			return fmt.Sprintf("%s 需要审批；请在交互模式下运行或传入 -auto-approve", toolName)
+		approveTool:    func(toolName string) string { return "是否批准执行 " + toolName + "？" },
+		approveOptions: "[y]是 / [n]否 / [a]本会话始终允许: ",
+		approvalRisk: func(level string) string {
+			return "风险等级: " + riskLabel("zh", level)
 		},
-		approvalDenied:     func(toolName string) string { return fmt.Sprintf("已拒绝 %s", toolName) },
-		waitingForResponse: "正在等待模型响应...",
-		runningTool:        func(name string) string { return "正在执行工具: " + name },
-		toolFailed:         func(name string) string { return "工具执行失败: " + name },
-		taskFailed:         "本轮执行失败",
+		approvalSummary: func(summary string) string {
+			return "摘要:\n" + summary
+		},
+		approvalReason:     func(reason string) string { return "原因: " + reason },
+		approvalInputRetry: "请输入 y、n 或 a。",
+		approvalRequiredNonInteractive: func(toolName string, level string) string {
+			return fmt.Sprintf("%s 需要审批（%s风险）；请在交互模式下运行或传入 -auto-approve", toolName, riskLabel("zh", level))
+		},
+		approvalDenied:  func(toolName string) string { return fmt.Sprintf("已拒绝 %s", toolName) },
+		approvalCommand: func(command string) string { return "命令: " + command },
+		approvalPatchPreview: func(preview string) string {
+			return "补丁预览:\n" + preview
+		},
+		approvalPaths:                  func(paths string) string { return "路径: " + paths },
+		approvalCommitMessage:          func(message string) string { return "提交信息: " + message },
+		approvalNoArguments:            "无参数。",
+		approvalReasonReadOnlyCommand:  "该命令看起来只读，或仅用于检查/验证。",
+		approvalReasonCommandMayChange: "该命令可能修改工作区内容，或产生额外副作用。",
+		approvalReasonDangerousCommand: func(signal string) string { return "命令包含高风险模式: " + signal },
+		approvalReasonPatchEditsFiles:  func(count int) string { return fmt.Sprintf("补丁会创建或修改 %d 个文件。", count) },
+		approvalReasonPatchDeletesFiles: func(count int) string {
+			return fmt.Sprintf("补丁包含删除文件操作，共涉及 %d 个文件。", count)
+		},
+		approvalReasonPatchTouchesMany: func(count int) string { return fmt.Sprintf("补丁涉及 %d 个文件，范围较大。", count) },
+		approvalReasonGitAddScoped:     func(count int) string { return fmt.Sprintf("会把 %d 个指定路径加入暂存区。", count) },
+		approvalReasonGitAddBroad: func(count int) string {
+			return fmt.Sprintf("会把整个工作区或较大范围的 %d 个路径加入暂存区。", count)
+		},
+		approvalReasonGitCommit:        "会基于当前已暂存内容创建新的 Git 提交。",
+		approvalReasonMalformedRequest: "工具参数不完整或无法解析，需要用户额外确认。",
+		waitingForResponse:             "正在等待模型响应...",
+		runningTool:                    func(name string) string { return "正在执行工具: " + name },
+		toolFailed:                     func(name string) string { return "工具执行失败: " + name },
+		taskFailed:                     "本轮执行失败",
 		failureReason: func(reason string) string {
 			if strings.TrimSpace(reason) == "" {
 				return ""
@@ -159,15 +205,45 @@ var catalogs = map[string]catalog{
 		unknownSkillSubcommand: func(sub string) string { return fmt.Sprintf("unknown skill subcommand %q", sub) },
 		approveTool:            func(toolName string) string { return "Approve " + toolName + "?" },
 		approveOptions:         "[y]es / [n]o / [a]lways for this session: ",
-		approvalInputRetry:     "Please answer with y, n, or a.",
-		approvalRequiredNonInteractive: func(toolName string) string {
-			return fmt.Sprintf("approval required for %s; rerun in interactive mode or pass -auto-approve", toolName)
+		approvalRisk: func(level string) string {
+			return "Risk: " + riskLabel("en", level)
 		},
-		approvalDenied:     func(toolName string) string { return fmt.Sprintf("approval denied for %s", toolName) },
-		waitingForResponse: "Waiting for the model response...",
-		runningTool:        func(name string) string { return "Running tool: " + name },
-		toolFailed:         func(name string) string { return "Tool failed: " + name },
-		taskFailed:         "The current turn failed",
+		approvalSummary: func(summary string) string {
+			return "Summary:\n" + summary
+		},
+		approvalReason:     func(reason string) string { return "Reason: " + reason },
+		approvalInputRetry: "Please answer with y, n, or a.",
+		approvalRequiredNonInteractive: func(toolName string, level string) string {
+			return fmt.Sprintf("approval required for %s (%s risk); rerun in interactive mode or pass -auto-approve", toolName, riskLabel("en", level))
+		},
+		approvalDenied:  func(toolName string) string { return fmt.Sprintf("approval denied for %s", toolName) },
+		approvalCommand: func(command string) string { return "Command: " + command },
+		approvalPatchPreview: func(preview string) string {
+			return "Patch preview:\n" + preview
+		},
+		approvalPaths:                  func(paths string) string { return "Paths: " + paths },
+		approvalCommitMessage:          func(message string) string { return "Commit message: " + message },
+		approvalNoArguments:            "No arguments.",
+		approvalReasonReadOnlyCommand:  "This command looks read-only or validation-only.",
+		approvalReasonCommandMayChange: "This command may change the workspace or trigger side effects.",
+		approvalReasonDangerousCommand: func(signal string) string { return "The command includes a high-risk pattern: " + signal },
+		approvalReasonPatchEditsFiles:  func(count int) string { return fmt.Sprintf("The patch will create or modify %d files.", count) },
+		approvalReasonPatchDeletesFiles: func(count int) string {
+			return fmt.Sprintf("The patch deletes files and touches %d files in total.", count)
+		},
+		approvalReasonPatchTouchesMany: func(count int) string {
+			return fmt.Sprintf("The patch touches %d files, which is a broad change.", count)
+		},
+		approvalReasonGitAddScoped: func(count int) string { return fmt.Sprintf("This will stage %d specific paths.", count) },
+		approvalReasonGitAddBroad: func(count int) string {
+			return fmt.Sprintf("This will stage the whole workspace or a broad set of %d paths.", count)
+		},
+		approvalReasonGitCommit:        "This will create a new Git commit from the staged changes.",
+		approvalReasonMalformedRequest: "The tool arguments are incomplete or could not be parsed, so manual confirmation is required.",
+		waitingForResponse:             "Waiting for the model response...",
+		runningTool:                    func(name string) string { return "Running tool: " + name },
+		toolFailed:                     func(name string) string { return "Tool failed: " + name },
+		taskFailed:                     "The current turn failed",
 		failureReason: func(reason string) string {
 			if strings.TrimSpace(reason) == "" {
 				return ""
@@ -292,16 +368,88 @@ func (m Messages) ApproveOptions() string {
 	return m.catalog().approveOptions
 }
 
+func (m Messages) ApprovalRisk(level string) string {
+	return m.catalog().approvalRisk(normalizeRiskLevel(level))
+}
+
+func (m Messages) ApprovalSummary(summary string) string {
+	return m.catalog().approvalSummary(summary)
+}
+
+func (m Messages) ApprovalReason(reason string) string {
+	return m.catalog().approvalReason(reason)
+}
+
 func (m Messages) ApprovalInputRetry() string {
 	return m.catalog().approvalInputRetry
 }
 
-func (m Messages) ApprovalRequiredNonInteractive(toolName string) string {
-	return m.catalog().approvalRequiredNonInteractive(toolName)
+func (m Messages) ApprovalRequiredNonInteractive(toolName string, level string) string {
+	return m.catalog().approvalRequiredNonInteractive(toolName, normalizeRiskLevel(level))
 }
 
 func (m Messages) ApprovalDenied(toolName string) string {
 	return m.catalog().approvalDenied(toolName)
+}
+
+func (m Messages) ApprovalCommand(command string) string {
+	return m.catalog().approvalCommand(command)
+}
+
+func (m Messages) ApprovalPatchPreview(preview string) string {
+	return m.catalog().approvalPatchPreview(preview)
+}
+
+func (m Messages) ApprovalPaths(paths string) string {
+	return m.catalog().approvalPaths(paths)
+}
+
+func (m Messages) ApprovalCommitMessage(message string) string {
+	return m.catalog().approvalCommitMessage(message)
+}
+
+func (m Messages) ApprovalNoArguments() string {
+	return m.catalog().approvalNoArguments
+}
+
+func (m Messages) ApprovalReasonReadOnlyCommand() string {
+	return m.catalog().approvalReasonReadOnlyCommand
+}
+
+func (m Messages) ApprovalReasonCommandMayChangeWorkspace() string {
+	return m.catalog().approvalReasonCommandMayChange
+}
+
+func (m Messages) ApprovalReasonDangerousCommand(signal string) string {
+	return m.catalog().approvalReasonDangerousCommand(signal)
+}
+
+func (m Messages) ApprovalReasonPatchEditsFiles(count int) string {
+	return m.catalog().approvalReasonPatchEditsFiles(count)
+}
+
+func (m Messages) ApprovalReasonPatchDeletesFiles(count int) string {
+	return m.catalog().approvalReasonPatchDeletesFiles(count)
+}
+
+func (m Messages) ApprovalReasonPatchTouchesManyFiles(count int) string {
+	return m.catalog().approvalReasonPatchTouchesMany(count)
+}
+
+func (m Messages) ApprovalReasonGitAddScoped(count int) string {
+	return m.catalog().approvalReasonGitAddScoped(count)
+}
+
+func (m Messages) ApprovalReasonGitAddBroad(count int) string {
+	return m.catalog().approvalReasonGitAddBroad(count)
+}
+
+func (m Messages) ApprovalReasonGitCommit() string {
+	return m.catalog().approvalReasonGitCommit
+}
+
+func (m Messages) ApprovalReasonMalformedRequest() string {
+	return m.catalog().approvalReasonMalformedRequest
 }
 
 func (m Messages) WaitingForResponse() string {
@@ -389,5 +537,41 @@ func normalize(language string) string {
 		return "zh"
 	default:
 		return language
+	}
+}
+
+func normalizeRiskLevel(level string) string {
+	switch strings.TrimSpace(strings.ToLower(level)) {
+	case "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high":
+		return "high"
+	default:
+		return "high"
+	}
+}
+
+func riskLabel(language, level string) string {
+	switch normalize(language) {
+	case "zh":
+		switch normalizeRiskLevel(level) {
+		case "low":
+			return "低"
+		case "medium":
+			return "中"
+		default:
+			return "高"
+		}
+	default:
+		switch normalizeRiskLevel(level) {
+		case "low":
+			return "low"
+		case "medium":
+			return "medium"
+		default:
+			return "high"
+		}
 	}
 }
