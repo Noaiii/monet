@@ -211,6 +211,22 @@ Current behavior:
 - interactive mode saves after successful turns and state-changing commands
 - one-shot mode can continue from a saved session and write back the updated state
 
+### Task Logging Layer
+
+Location: `internal/tasklog`, `internal/agent`
+
+Responsibilities:
+
+- record structured task events as JSONL
+- capture user turns, tool calls, tool results, and assistant responses
+- keep logging optional so normal CLI usage stays lightweight
+
+Current behavior:
+
+- `-log-file` enables append-only task logs
+- the agent emits structured events through a lightweight sink interface
+- the default logger writes one JSON object per line for easy grep and offline analysis
+
 ### LLM Provider Layer
 
 Location: `internal/llm`, `internal/llm/openai`

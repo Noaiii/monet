@@ -21,6 +21,7 @@ import (
 	"monet/internal/policy"
 	"monet/internal/sessionstore"
 	"monet/internal/skills"
+	"monet/internal/tasklog"
 	"monet/internal/tools"
 )
 
@@ -38,6 +39,7 @@ func run() error {
 		root        = flag.String("root", ".", "workspace root")
 		skillsDir   = flag.String("skills-dir", "skills", "skills directory, relative to the workspace root unless absolute")
 		sessionFile = flag.String("session-file", "", "optional path to save session state for later resume")
+		logFile     = flag.String("log-file", "", "optional JSONL task log file")
 		resume      = flag.Bool("resume", false, "resume from the existing session file")
 		language    = flag.String("lang", env.Language, "output language: zh or en")
 		prompt      = flag.String("prompt", "", "task prompt")
@@ -66,10 +68,20 @@ func run() error {
 	}
 	skillRoot := resolveSkillsRoot(workspaceRoot, *skillsDir)
 	sessionPath := sessionstore.ResolvePath(workspaceRoot, *sessionFile)
+	logPath := resolveOptionalPath(workspaceRoot, *logFile)
 	stdinReader := bufio.NewReader(os.Stdin)
 	messages, err := i18n.New(*language)
 	if err != nil {
 		return err
+	}
+
+	var logger *tasklog.Logger
+	if logPath != "" {
+		logger, err = tasklog.Open(logPath)
+		if err != nil {
+			return err
+		}
+		defer logger.Close()
 	}
 
 	client := openai.NewClient(*baseURL, *apiKey, *model, time.Duration(*reqTimeout)*time.Second)
@@ -82,6 +94,7 @@ func run() error {
 		OutputLanguageInstruction: messages.AssistantLanguageInstruction(),
 		Client:                    client,
 		Tools:                     agentTools,
+		EventSink:                 logger,
 		ApproverFactory: func() policy.Approver {
 			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove, messages)
 		},
@@ -418,6 +431,17 @@ func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, err
 }
 
 func resolveSkillsRoot(workspaceRoot, configured string) string {
+	if filepath.IsAbs(configured) {
+		return configured
+	}
+	return filepath.Join(workspaceRoot, configured)
+}
+
+func resolveOptionalPath(workspaceRoot, configured string) string {
+	configured = strings.TrimSpace(configured)
+	if configured == "" {
+		return ""
+	}
 	if filepath.IsAbs(configured) {
 		return configured
 	}

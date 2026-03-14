@@ -222,6 +222,52 @@ func TestSessionSnapshotCanBeRestored(t *testing.T) {
 	}
 }
 
+func TestSessionEmitsEventsForTurnsAndTools(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:        "call-1",
+						Name:      "list_files",
+						Arguments: json.RawMessage(`{"path":"."}`),
+					},
+				},
+			},
+			{Content: "done"},
+		},
+	}
+	sink := &fakeEventSink{}
+
+	runner := New(Config{
+		RootDir:   ".",
+		MaxSteps:  4,
+		Client:    client,
+		Tools:     []tools.Tool{&fakeTool{name: "list_files"}},
+		EventSink: sink,
+	})
+
+	if _, err := runner.Run(context.Background(), "inspect repo"); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if len(sink.events) != 4 {
+		t.Fatalf("expected 4 events, got %d", len(sink.events))
+	}
+	if sink.events[0].Type != "user_turn" {
+		t.Fatalf("unexpected first event: %+v", sink.events[0])
+	}
+	if sink.events[1].Type != "tool_call" || sink.events[1].ToolName != "list_files" {
+		t.Fatalf("unexpected tool_call event: %+v", sink.events[1])
+	}
+	if sink.events[2].Type != "tool_result" || sink.events[2].Content != "ok" {
+		t.Fatalf("unexpected tool_result event: %+v", sink.events[2])
+	}
+	if sink.events[3].Type != "assistant_response" || sink.events[3].Content != "done" {
+		t.Fatalf("unexpected assistant_response event: %+v", sink.events[3])
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request
@@ -263,4 +309,13 @@ func (t *fakeTool) Definition() llm.ToolDef {
 func (t *fakeTool) Call(_ context.Context, _ json.RawMessage) (string, error) {
 	t.called = true
 	return "ok", nil
+}
+
+type fakeEventSink struct {
+	events []Event
+}
+
+func (s *fakeEventSink) WriteEvent(event Event) error {
+	s.events = append(s.events, event)
+	return nil
 }

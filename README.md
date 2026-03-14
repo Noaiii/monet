@@ -70,6 +70,7 @@ Useful flags:
 - `-root`: workspace root to operate in. Defaults to the current directory.
 - `-skills-dir`: skills directory. Defaults to `skills` under the workspace root.
 - `-session-file`: optional path to save session state for later resume.
+- `-log-file`: optional JSONL task log file.
 - `-resume`: resume from the existing session file.
 - `-skill`: activate a skill by name. Can be repeated or comma-separated.
 - `-lang`: output language for CLI prompts and default answer preference. Supported values: `zh`, `en`.
@@ -91,6 +92,7 @@ go run ./cmd/monet -skill backend-review -prompt "Review the backend changes in 
 go run ./cmd/monet -lang zh -prompt "总结这个仓库"
 go run ./cmd/monet -session-file .monet/session.json
 go run ./cmd/monet -session-file .monet/session.json -resume
+go run ./cmd/monet -log-file .monet/task.log -session-file .monet/session.json
 echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ```
@@ -117,6 +119,13 @@ Monet can persist conversation state to a local file and resume it later.
 - `-session-file <path>` saves the current session snapshot after each successful turn
 - `-resume` restores the previous session snapshot and active skills from that file
 - one-shot mode can also resume and extend a saved session
+
+## Task Logs
+
+Monet can write JSONL task logs for later inspection.
+
+- `-log-file <path>` appends structured events to a log file
+- current events include user turns, tool calls, tool results, and assistant responses
 
 ## Skills
 

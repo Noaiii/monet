@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"monet/internal/contextmgr"
 	"monet/internal/llm"
@@ -20,6 +21,7 @@ type Config struct {
 	Client                    llm.Client
 	Tools                     []tools.Tool
 	ApproverFactory           policy.Factory
+	EventSink                 EventSink
 }
 
 type Agent struct {
@@ -31,6 +33,7 @@ type Agent struct {
 	tools                     map[string]tools.Tool
 	toolDefs                  []llm.ToolDef
 	approverFactory           policy.Factory
+	eventSink                 EventSink
 }
 
 func New(cfg Config) *Agent {
@@ -57,6 +60,7 @@ func New(cfg Config) *Agent {
 		tools:                     toolMap,
 		toolDefs:                  toolDefs,
 		approverFactory:           cfg.ApproverFactory,
+		eventSink:                 cfg.EventSink,
 	}
 }
 
@@ -70,12 +74,28 @@ type Session struct {
 	systemAdditionOrder []string
 	systemAdditions     map[string]string
 	approver            policy.Approver
+	turn                int
 }
 
 type SessionState struct {
 	Messages            []llm.Message     `json:"messages"`
 	SystemAdditionOrder []string          `json:"system_addition_order"`
 	SystemAdditions     map[string]string `json:"system_additions"`
+}
+
+type Event struct {
+	Time       time.Time       `json:"time"`
+	Type       string          `json:"type"`
+	Turn       int             `json:"turn,omitempty"`
+	Content    string          `json:"content,omitempty"`
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	ToolArgs   json.RawMessage `json:"tool_args,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
+
+type EventSink interface {
+	WriteEvent(Event) error
 }
 
 func (a *Agent) NewSession() *Session {
@@ -110,6 +130,13 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("prompt is empty")
 	}
 
+	s.turn++
+	s.recordEvent(Event{
+		Type:    "user_turn",
+		Turn:    s.turn,
+		Content: prompt,
+	})
+
 	messages := append([]llm.Message{}, s.messages...)
 	messages = append(messages, llm.Message{
 		Role:    "user",
@@ -118,6 +145,11 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 
 	result, nextMessages, err := s.runWithMessages(ctx, messages, s.systemPrompt())
 	if err != nil {
+		s.recordEvent(Event{
+			Type:  "turn_error",
+			Turn:  s.turn,
+			Error: err.Error(),
+		})
 		return "", err
 	}
 
@@ -241,6 +273,11 @@ func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, s
 				Role:    "assistant",
 				Content: resp.Content,
 			})
+			s.recordEvent(Event{
+				Type:    "assistant_response",
+				Turn:    s.turn,
+				Content: resp.Content,
+			})
 			return resp.Content, messages, nil
 		}
 
@@ -263,8 +300,23 @@ func (s *Session) runWithMessages(ctx context.Context, messages []llm.Message, s
 }
 
 func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
+	s.recordEvent(Event{
+		Type:       "tool_call",
+		Turn:       s.turn,
+		ToolName:   call.Name,
+		ToolCallID: call.ID,
+		ToolArgs:   append(json.RawMessage(nil), call.Arguments...),
+	})
+
 	tool, ok := s.agent.tools[call.Name]
 	if !ok {
+		s.recordEvent(Event{
+			Type:       "tool_result",
+			Turn:       s.turn,
+			ToolName:   call.Name,
+			ToolCallID: call.ID,
+			Error:      "unknown tool " + call.Name,
+		})
 		return "ERROR: unknown tool " + call.Name
 	}
 
@@ -278,17 +330,40 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 			ToolName: call.Name,
 			Args:     args,
 		}); err != nil {
+			s.recordEvent(Event{
+				Type:       "tool_result",
+				Turn:       s.turn,
+				ToolName:   call.Name,
+				ToolCallID: call.ID,
+				Error:      err.Error(),
+			})
 			return "ERROR: " + err.Error()
 		}
 	}
 
 	out, err := tool.Call(ctx, args)
 	if err != nil {
+		s.recordEvent(Event{
+			Type:       "tool_result",
+			Turn:       s.turn,
+			ToolName:   call.Name,
+			ToolCallID: call.ID,
+			Content:    out,
+			Error:      err.Error(),
+		})
 		if strings.TrimSpace(out) != "" {
 			return "ERROR: " + err.Error() + "\n" + out
 		}
 		return "ERROR: " + err.Error()
 	}
+
+	s.recordEvent(Event{
+		Type:       "tool_result",
+		Turn:       s.turn,
+		ToolName:   call.Name,
+		ToolCallID: call.ID,
+		Content:    out,
+	})
 
 	return out
 }
@@ -352,4 +427,14 @@ func cloneStringMap(in map[string]string) map[string]string {
 		out[key] = value
 	}
 	return out
+}
+
+func (s *Session) recordEvent(event Event) {
+	if s == nil || s.agent == nil || s.agent.eventSink == nil {
+		return
+	}
+	if event.Time.IsZero() {
+		event.Time = time.Now()
+	}
+	_ = s.agent.eventSink.WriteEvent(event)
 }
