@@ -67,6 +67,8 @@ Useful flags:
 
 - `-root`: workspace root to operate in. Defaults to the current directory.
 - `-skills-dir`: skills directory. Defaults to `skills` under the workspace root.
+- `-session-file`: optional path to save session state for later resume.
+- `-resume`: resume from the existing session file.
 - `-skill`: activate a skill by name. Can be repeated or comma-separated.
 - `-lang`: output language for CLI prompts and default answer preference. Supported values: `zh`, `en`.
 - `-model`: model name. Defaults to `gpt-4.1-mini`.
@@ -85,6 +87,8 @@ go run ./cmd/monet -allow-shell -prompt "Run the test suite and fix the failing 
 go run ./cmd/monet -root ../another-repo -prompt "Find all TODOs in the backend."
 go run ./cmd/monet -skill backend-review -prompt "Review the backend changes in this repo."
 go run ./cmd/monet -lang zh -prompt "总结这个仓库"
+go run ./cmd/monet -session-file .monet/session.json
+go run ./cmd/monet -session-file .monet/session.json -resume
 echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ```
@@ -103,6 +107,14 @@ This currently affects:
 - CLI interactive text
 - approval prompts
 - default answer language preference injected into the agent system prompt
+
+## Session Persistence
+
+Monet can persist conversation state to a local file and resume it later.
+
+- `-session-file <path>` saves the current session snapshot after each successful turn
+- `-resume` restores the previous session snapshot and active skills from that file
+- one-shot mode can also resume and extend a saved session
 
 ## Skills
 

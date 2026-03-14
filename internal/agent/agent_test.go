@@ -183,6 +183,45 @@ func TestSystemPromptIncludesLanguageInstruction(t *testing.T) {
 	}
 }
 
+func TestSessionSnapshotCanBeRestored(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "first answer"},
+			{Content: "second answer"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	session.SetSystemAddition("skills", "## Skill: backend-review")
+	if _, err := session.RunTurn(context.Background(), "first question"); err != nil {
+		t.Fatalf("first turn: %v", err)
+	}
+
+	snapshot := session.Snapshot()
+	restored := runner.NewSessionFromState(snapshot)
+	if _, err := restored.RunTurn(context.Background(), "second question"); err != nil {
+		t.Fatalf("second turn: %v", err)
+	}
+
+	if len(client.requests) != 2 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+
+	second := client.requests[1]
+	if len(second.Messages) != 3 {
+		t.Fatalf("expected restored history, got %d messages", len(second.Messages))
+	}
+	if !strings.Contains(second.SystemPrompt, "## Skill: backend-review") {
+		t.Fatalf("expected restored system addition, got: %s", second.SystemPrompt)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request

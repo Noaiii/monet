@@ -35,6 +35,8 @@ func run() error {
 	var (
 		root        = flag.String("root", ".", "workspace root")
 		skillsDir   = flag.String("skills-dir", "skills", "skills directory, relative to the workspace root unless absolute")
+		sessionFile = flag.String("session-file", "", "optional path to save session state for later resume")
+		resume      = flag.Bool("resume", false, "resume from the existing session file")
 		language    = flag.String("lang", env.Language, "output language: zh or en")
 		prompt      = flag.String("prompt", "", "task prompt")
 		model       = flag.String("model", env.Model, "model name")
@@ -61,6 +63,7 @@ func run() error {
 		return fmt.Errorf("resolve root: %w", err)
 	}
 	skillRoot := resolveSkillsRoot(workspaceRoot, *skillsDir)
+	sessionPath := resolveSessionFile(workspaceRoot, *sessionFile)
 	stdinReader := bufio.NewReader(os.Stdin)
 	messages, err := i18n.New(*language)
 	if err != nil {
@@ -82,7 +85,11 @@ func run() error {
 		},
 	})
 	skillStore := skills.NewStore(skillRoot)
-	loadedSkills, err := loadNamedSkills(skillStore, skillFlags)
+	explicitSkills, err := loadNamedSkills(skillStore, skillFlags)
+	if err != nil {
+		return err
+	}
+	initialSession, loadedSkills, err := prepareInitialSession(runner, skillStore, explicitSkills, sessionPath, *resume)
 	if err != nil {
 		return err
 	}
@@ -92,12 +99,18 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, messages, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
 	case modeOneShot:
-		session := runner.NewSession()
+		session := initialSession
+		if session == nil {
+			session = runner.NewSession()
+		}
 		applySkillsToSession(session, loadedSkills)
 		result, err := session.RunTurn(ctx, invocation.Prompt)
 		if err != nil {
+			return err
+		}
+		if err := savePersistedSession(sessionPath, persistedStateFromSession(session, loadedSkills)); err != nil {
 			return err
 		}
 		fmt.Println(result)
@@ -159,8 +172,8 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, messages i18n.Messages, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
-	state := newInteractiveState(runner, skillStore, initialSkills, messages)
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
+	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages)
 	lineInput := newLineInput(reader, inputFile, stdinIsTerminal)
 
 	printInteractiveBanner(out, messages, state.activeSkillNames())
@@ -172,6 +185,9 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 		line, err := lineInput.ReadLine("monet> ", out)
 		if err == io.EOF {
+			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+				return err
+			}
 			fmt.Fprintln(out)
 			return nil
 		}
@@ -186,12 +202,18 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 		switch input {
 		case "/exit", "/quit":
+			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+				return err
+			}
 			return nil
 		case "/help":
 			printInteractiveHelp(out, messages)
 			continue
 		case "/clear":
 			state.resetSession()
+			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+				return err
+			}
 			fmt.Fprintln(out, messages.SessionCleared())
 			continue
 		}
@@ -202,6 +224,9 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			continue
 		}
 		if handled {
+			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -214,6 +239,9 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			}
 			fmt.Fprintf(errOut, "error: %v\n\n", err)
 			continue
+		}
+		if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			return err
 		}
 
 		fmt.Fprintln(out, result)
@@ -278,10 +306,15 @@ type interactiveState struct {
 	messages        i18n.Messages
 }
 
-func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, messages i18n.Messages) *interactiveState {
+func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, messages i18n.Messages) *interactiveState {
+	session := initialSession
+	if session == nil {
+		session = runner.NewSession()
+	}
+
 	state := &interactiveState{
 		runner:       runner,
-		session:      runner.NewSession(),
+		session:      session,
 		skillStore:   skillStore,
 		activeSkills: make(map[string]skills.Skill),
 		messages:     messages,

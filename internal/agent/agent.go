@@ -72,6 +72,12 @@ type Session struct {
 	approver            policy.Approver
 }
 
+type SessionState struct {
+	Messages            []llm.Message     `json:"messages"`
+	SystemAdditionOrder []string          `json:"system_addition_order"`
+	SystemAdditions     map[string]string `json:"system_additions"`
+}
+
 func (a *Agent) NewSession() *Session {
 	return &Session{
 		agent:               a,
@@ -80,6 +86,17 @@ func (a *Agent) NewSession() *Session {
 		systemAdditions:     make(map[string]string),
 		approver:            a.newApprover(),
 	}
+}
+
+func (a *Agent) NewSessionFromState(state SessionState) *Session {
+	session := a.NewSession()
+	session.messages = cloneMessages(state.Messages)
+	session.systemAdditionOrder = append([]string(nil), state.SystemAdditionOrder...)
+	session.systemAdditions = cloneStringMap(state.SystemAdditions)
+	if session.systemAdditions == nil {
+		session.systemAdditions = make(map[string]string)
+	}
+	return session
 }
 
 func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
@@ -143,6 +160,17 @@ func (s *Session) ClearSystemAddition(key string) {
 		return
 	}
 	s.SetSystemAddition(key, "")
+}
+
+func (s *Session) Snapshot() SessionState {
+	if s == nil {
+		return SessionState{}
+	}
+	return SessionState{
+		Messages:            cloneMessages(s.messages),
+		SystemAdditionOrder: append([]string(nil), s.systemAdditionOrder...),
+		SystemAdditions:     cloneStringMap(s.systemAdditions),
+	}
 }
 
 func (s *Session) systemPrompt() string {
@@ -285,4 +313,43 @@ func (a *Agent) systemPrompt() string {
 		return base
 	}
 	return base + "\n" + a.outputLanguageInstruction
+}
+
+func cloneMessages(in []llm.Message) []llm.Message {
+	if len(in) == 0 {
+		return nil
+	}
+
+	out := make([]llm.Message, 0, len(in))
+	for _, msg := range in {
+		copied := llm.Message{
+			Role:       msg.Role,
+			Content:    msg.Content,
+			ToolCallID: msg.ToolCallID,
+		}
+		if len(msg.ToolCalls) > 0 {
+			copied.ToolCalls = make([]llm.ToolCall, 0, len(msg.ToolCalls))
+			for _, call := range msg.ToolCalls {
+				copied.ToolCalls = append(copied.ToolCalls, llm.ToolCall{
+					ID:        call.ID,
+					Name:      call.Name,
+					Arguments: append(json.RawMessage(nil), call.Arguments...),
+				})
+			}
+		}
+		out = append(out, copied)
+	}
+	return out
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+
+	out := make(map[string]string, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }

@@ -193,6 +193,24 @@ Current behavior:
 
 This is a heuristic compactor, not a token-aware or model-based summarizer.
 
+### Session Persistence Layer
+
+Location: `cmd/monet`, `internal/agent`
+
+Responsibilities:
+
+- snapshot the in-memory session state into a JSON file
+- restore prior messages and system additions on startup
+- persist active skill selections alongside the session snapshot
+- support resume for interactive and one-shot executions
+
+Current behavior:
+
+- `-session-file` enables session state persistence
+- `-resume` restores the previous session snapshot from that file
+- interactive mode saves after successful turns and state-changing commands
+- one-shot mode can continue from a saved session and write back the updated state
+
 ### LLM Provider Layer
 
 Location: `internal/llm`, `internal/llm/openai`
