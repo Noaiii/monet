@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -65,6 +66,51 @@ func TestCreateAllowsMissingUsage(t *testing.T) {
 	}
 	if !resp.Usage.IsZero() {
 		t.Fatalf("expected zero usage, got %+v", resp.Usage)
+	}
+}
+
+func TestCreateNormalizesToolArgumentsWithLiteralNewlines(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{
+				"choices":[{
+					"message":{
+						"role":"assistant",
+						"tool_calls":[{
+							"id":"call_1",
+							"type":"function",
+							"function":{
+								"name":"apply_patch",
+								"arguments":"{\"patch\":\"*** Begin Patch\n*** Add File: hello.txt\n+hello\n*** End Patch\"}"
+							}
+						}]
+					}
+				}]
+			}`)),
+		}, nil
+	})
+
+	resp, err := client.Create(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "make file"}},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(resp.ToolCalls) != 1 {
+		t.Fatalf("unexpected tool call count: %d", len(resp.ToolCalls))
+	}
+
+	var args struct {
+		Patch string `json:"patch"`
+	}
+	if err := json.Unmarshal(resp.ToolCalls[0].Arguments, &args); err != nil {
+		t.Fatalf("expected normalized json args, got err=%v args=%q", err, string(resp.ToolCalls[0].Arguments))
+	}
+	if !strings.Contains(args.Patch, "*** Add File: hello.txt") {
+		t.Fatalf("unexpected patch: %q", args.Patch)
 	}
 }
 

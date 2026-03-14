@@ -105,6 +105,7 @@ func run() error {
 	var reporter *console.EventReporter
 	if invocation.Mode == modeInteractive && stdinIsTerminal {
 		reporter = console.NewEventReporter(os.Stdout, messages, theme)
+		reporter.SetAnimator(console.NewStatusAnimator(os.Stdout, theme))
 	}
 	eventSink := agent.NewMultiEventSink(
 		logger,
@@ -259,7 +260,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 		handled, err := state.handleCommand(input, out)
 		if err != nil {
-			printError(errOut, theme, err)
+			printError(errOut, messages, theme, err)
 			continue
 		}
 		if handled {
@@ -269,12 +270,16 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			continue
 		}
 
-		stopWaiting := startWaitingNotice(out, messages, theme)
+		var stopWaiting func()
 		if reporter != nil {
-			reporter.BeginTurn(stopWaiting)
+			reporter.BeginTurn(nil)
+		} else {
+			stopWaiting = startWaitingNotice(out, messages, theme)
 		}
 		result, err := state.session.RunTurn(ctx, input)
-		stopWaiting()
+		if stopWaiting != nil {
+			stopWaiting()
+		}
 		if reporter != nil {
 			reporter.EndTurn()
 		}
@@ -282,7 +287,9 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			if ctx.Err() != nil {
 				return nil
 			}
-			printError(errOut, theme, err)
+			if reporter == nil {
+				printError(errOut, messages, theme, err)
+			}
 			continue
 		}
 		if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
@@ -360,8 +367,16 @@ func printUsageSummary(out io.Writer, messages i18n.Messages, theme console.Them
 	)))
 }
 
-func printError(out io.Writer, theme console.Theme, err error) {
-	fmt.Fprintf(out, "%s\n\n", theme.Error(fmt.Sprintf("error: %v", err)))
+func printError(out io.Writer, messages i18n.Messages, theme console.Theme, err error) {
+	summary := console.SummarizeFailure(messages, "", err.Error(), "")
+	fmt.Fprintln(out, theme.Error(summary.Title))
+	if summary.Reason != "" {
+		fmt.Fprintln(out, theme.Warning(summary.Reason))
+	}
+	if summary.Suggestion != "" {
+		fmt.Fprintln(out, theme.Info(summary.Suggestion))
+	}
+	fmt.Fprintln(out)
 }
 
 type interactiveState struct {

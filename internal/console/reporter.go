@@ -15,6 +15,7 @@ type EventReporter struct {
 	out      io.Writer
 	messages i18n.Messages
 	theme    Theme
+	animator *StatusAnimator
 	onActive func()
 	active   bool
 	stream   streamState
@@ -26,6 +27,15 @@ func NewEventReporter(out io.Writer, messages i18n.Messages, theme Theme) *Event
 		messages: messages,
 		theme:    theme,
 	}
+}
+
+func (r *EventReporter) SetAnimator(animator *StatusAnimator) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.animator = animator
 }
 
 type streamState struct {
@@ -43,6 +53,9 @@ func (r *EventReporter) BeginTurn(onActive func()) {
 	r.onActive = onActive
 	r.active = false
 	r.stream = streamState{}
+	if r.animator != nil {
+		r.animator.StartDelayed(r.messages.WaitingForResponse(), waitingAnimationDelay)
+	}
 }
 
 func (r *EventReporter) EndTurn() {
@@ -51,6 +64,9 @@ func (r *EventReporter) EndTurn() {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.animator != nil {
+		r.animator.Stop()
+	}
 	r.closeStreamLocked()
 	r.onActive = nil
 }
@@ -79,6 +95,9 @@ func (r *EventReporter) WriteEvent(event agent.Event) error {
 func (r *EventReporter) renderLocked(event agent.Event) error {
 	switch event.Type {
 	case "assistant_stream_start":
+		if r.animator != nil {
+			r.animator.Stop()
+		}
 		if r.stream.active {
 			return nil
 		}
@@ -104,17 +123,41 @@ func (r *EventReporter) renderLocked(event agent.Event) error {
 		return nil
 	case "tool_call":
 		r.closeStreamLocked()
+		if r.animator != nil {
+			r.animator.StartNow(r.messages.RunningTool(event.ToolName))
+			return nil
+		}
 		_, err := fmt.Fprintln(r.out, r.theme.Tool(r.messages.RunningTool(event.ToolName)))
 		return err
 	case "tool_result":
 		r.closeStreamLocked()
 		if event.Error != "" {
-			_, err := fmt.Fprintln(r.out, r.theme.Error(r.messages.ToolFailed(event.ToolName)))
-			return err
+			if r.animator != nil {
+				r.animator.Stop()
+			}
+			if err := r.writeFailureLocked(SummarizeFailure(r.messages, event.ToolName, event.Error, event.Content)); err != nil {
+				return err
+			}
+			if r.animator != nil {
+				r.animator.StartDelayed(r.messages.WaitingForResponse(), resumeAnimationDelay)
+			}
+			return nil
+		}
+		if r.animator != nil {
+			r.animator.StartDelayed(r.messages.WaitingForResponse(), resumeAnimationDelay)
+			return nil
 		}
 		return nil
 	case "turn_error":
+		if r.animator != nil {
+			r.animator.Stop()
+		}
 		r.closeStreamLocked()
+		return r.writeFailureLocked(SummarizeFailure(r.messages, "", event.Error, event.Content))
+	case "assistant_response":
+		if r.animator != nil {
+			r.animator.Stop()
+		}
 		return nil
 	default:
 		return nil
@@ -141,4 +184,26 @@ func (r *EventReporter) closeStreamLocked() {
 	}
 	r.stream.active = false
 	r.stream.endedWithLineBreak = true
+}
+
+func (r *EventReporter) writeFailureLocked(summary FailureSummary) error {
+	if _, err := fmt.Fprintln(r.out, r.theme.Error(summary.Title)); err != nil {
+		return err
+	}
+	if summary.Reason != "" {
+		if _, err := fmt.Fprintln(r.out, r.theme.Warning(summary.Reason)); err != nil {
+			return err
+		}
+	}
+	if summary.Progress != "" {
+		if _, err := fmt.Fprintln(r.out, r.theme.Muted(summary.Progress)); err != nil {
+			return err
+		}
+	}
+	if summary.Suggestion != "" {
+		if _, err := fmt.Fprintln(r.out, r.theme.Info(summary.Suggestion)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

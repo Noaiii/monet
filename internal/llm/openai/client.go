@@ -202,7 +202,7 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 		out.ToolCalls = append(out.ToolCalls, llm.ToolCall{
 			ID:        tc.ID,
 			Name:      tc.Function.Name,
-			Arguments: json.RawMessage(tc.Function.Arguments),
+			Arguments: normalizeToolArguments(tc.Function.Arguments),
 		})
 	}
 
@@ -446,7 +446,7 @@ func (a *streamAccumulator) response() llm.Response {
 		resp.ToolCalls = append(resp.ToolCalls, llm.ToolCall{
 			ID:        entry.id,
 			Name:      entry.name,
-			Arguments: json.RawMessage(entry.arguments.String()),
+			Arguments: normalizeToolArguments(entry.arguments.String()),
 		})
 	}
 	return resp
@@ -455,6 +455,72 @@ func (a *streamAccumulator) response() llm.Response {
 func looksLikeUnsupportedStreamOptions(message string) bool {
 	message = strings.ToLower(strings.TrimSpace(message))
 	return strings.Contains(message, "stream_options") || strings.Contains(message, "include_usage")
+}
+
+func normalizeToolArguments(raw string) json.RawMessage {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return json.RawMessage("{}")
+	}
+
+	data := []byte(raw)
+	if json.Valid(data) {
+		return json.RawMessage(data)
+	}
+
+	sanitized := sanitizeJSONStringControlChars(data)
+	if json.Valid(sanitized) {
+		return json.RawMessage(sanitized)
+	}
+
+	return json.RawMessage(data)
+}
+
+func sanitizeJSONStringControlChars(data []byte) []byte {
+	var out bytes.Buffer
+	out.Grow(len(data) + 16)
+
+	inString := false
+	escaped := false
+
+	for _, b := range data {
+		if !inString {
+			out.WriteByte(b)
+			if b == '"' {
+				inString = true
+			}
+			continue
+		}
+
+		if escaped {
+			out.WriteByte(b)
+			escaped = false
+			continue
+		}
+
+		switch b {
+		case '\\':
+			out.WriteByte(b)
+			escaped = true
+		case '"':
+			out.WriteByte(b)
+			inString = false
+		case '\n':
+			out.WriteString(`\n`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\t':
+			out.WriteString(`\t`)
+		default:
+			if b < 0x20 {
+				fmt.Fprintf(&out, `\u%04x`, b)
+				continue
+			}
+			out.WriteByte(b)
+		}
+	}
+
+	return out.Bytes()
 }
 
 func toChatMessage(msg llm.Message) chatMessage {

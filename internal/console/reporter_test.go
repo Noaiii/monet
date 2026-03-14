@@ -3,6 +3,7 @@ package console
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"monet/internal/agent"
 	"monet/internal/i18n"
@@ -47,6 +48,9 @@ func TestEventReporterPrintsToolFailures(t *testing.T) {
 	if got := out.String(); got == "" || !bytes.Contains([]byte(got), []byte("run_command")) {
 		t.Fatalf("unexpected output: %q", got)
 	}
+	if !bytes.Contains(out.Bytes(), []byte("原因")) || !bytes.Contains(out.Bytes(), []byte("建议")) {
+		t.Fatalf("expected failure detail lines, got %q", out.String())
+	}
 }
 
 func TestEventReporterStreamsAssistantResponse(t *testing.T) {
@@ -78,5 +82,53 @@ func TestEventReporterStreamsAssistantResponse(t *testing.T) {
 	}
 	if !reporter.StreamedAssistant() {
 		t.Fatal("expected streamed assistant state")
+	}
+}
+
+func TestEventReporterPrintsTurnFailures(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	if err := reporter.WriteEvent(agent.Event{
+		Type:  "turn_error",
+		Error: "maximum step count exceeded (8)",
+	}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	if !bytes.Contains(out.Bytes(), []byte("本轮执行失败")) || !bytes.Contains(out.Bytes(), []byte("缩小任务")) {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+}
+
+func TestEventReporterUsesAnimatorForToolCalls(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	animator := NewStatusAnimator(&out, Theme{})
+	reporter.SetAnimator(animator)
+	reporter.BeginTurn(nil)
+	defer reporter.EndTurn()
+
+	if err := reporter.WriteEvent(agent.Event{
+		Type:     "tool_call",
+		ToolName: "apply_patch",
+	}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	animator.Stop()
+
+	if bytes.Contains(out.Bytes(), []byte("正在执行工具: apply_patch\n")) {
+		t.Fatalf("expected animated single-line status instead of static line, got %q", out.String())
 	}
 }

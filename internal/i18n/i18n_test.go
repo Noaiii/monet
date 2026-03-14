@@ -19,3 +19,17 @@ func TestNewRejectsUnsupportedLanguage(t *testing.T) {
 		t.Fatal("expected unsupported language error")
 	}
 }
+
+func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
+	msgs, err := New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	if got := msgs.ToolFailed("apply_patch"); got != "工具执行失败: apply_patch" {
+		t.Fatalf("unexpected tool failed text: %q", got)
+	}
+	if got := msgs.FailureReason("decode args"); got != "原因: decode args" {
+		t.Fatalf("unexpected failure reason: %q", got)
+	}
+}
