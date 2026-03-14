@@ -36,26 +36,25 @@ func main() {
 }
 
 func run() error {
-	env := config.Load()
-
 	var (
 		root        = flag.String("root", ".", "workspace root")
-		skillsDir   = flag.String("skills-dir", "skills", "skills directory, relative to the workspace root unless absolute")
+		configFile  = flag.String("config", "", "optional config file path; defaults to ~/.config/monet/config.json and <root>/.monet.json when present")
+		skillsDir   = flag.String("skills-dir", "", "skills directory, relative to the workspace root unless absolute")
 		sessionFile = flag.String("session-file", "", "optional path to save session state for later resume")
 		logFile     = flag.String("log-file", "", "optional JSONL task log file")
 		resume      = flag.Bool("resume", false, "resume from the existing session file")
-		language    = flag.String("lang", env.Language, "output language: zh or en")
-		colorMode   = flag.String("color", env.ColorMode, "color mode: auto, always, never")
-		themeName   = flag.String("theme", env.Theme, "interactive color theme: default, ocean, sunset")
+		language    = flag.String("lang", "", "output language: zh or en")
+		colorMode   = flag.String("color", "", "color mode: auto, always, never")
+		themeName   = flag.String("theme", "", "interactive color theme: default, ocean, sunset")
 		prompt      = flag.String("prompt", "", "task prompt")
-		model       = flag.String("model", env.Model, "model name")
-		baseURL     = flag.String("base-url", env.BaseURL, "OpenAI-compatible API base URL")
-		apiKey      = flag.String("api-key", env.APIKey, "API key (or use OPENAI_API_KEY)")
+		model       = flag.String("model", "", "model name")
+		baseURL     = flag.String("base-url", "", "OpenAI-compatible API base URL")
+		apiKey      = flag.String("api-key", "", "API key (or use OPENAI_API_KEY)")
 		autoApprove = flag.Bool("auto-approve", false, "automatically approve edit and shell actions")
 		allowShell  = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
-		reqTimeout  = flag.Int("request-timeout-sec", env.RequestTimeoutSec, "HTTP request timeout in seconds for provider calls")
-		maxHistory  = flag.Int("max-history-messages", 12, "maximum recent messages to keep before compacting older history")
-		maxSteps    = flag.Int("max-steps", 8, "maximum tool-call rounds")
+		reqTimeout  = flag.Int("request-timeout-sec", 0, "HTTP request timeout in seconds for provider calls")
+		maxHistory  = flag.Int("max-history-messages", 0, "maximum recent messages to keep before compacting older history")
+		maxSteps    = flag.Int("max-steps", 0, "maximum tool-call rounds")
 	)
 	var skillFlags stringListFlag
 	flag.Var(&skillFlags, "skill", "activate a skill by name; can be repeated or comma-separated")
@@ -71,17 +70,40 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
 	}
-	skillRoot := resolveSkillsRoot(workspaceRoot, *skillsDir)
-	sessionPath := sessionstore.ResolvePath(workspaceRoot, *sessionFile)
-	logPath := resolveOptionalPath(workspaceRoot, *logFile)
-	stdinReader := bufio.NewReader(os.Stdin)
-	stdinIsTerminal := isTerminal(os.Stdin)
-	stdoutIsTerminal := isTerminal(os.Stdout)
-	messages, err := i18n.New(*language)
+	settings, _, err := config.Resolve(workspaceRoot, resolveOptionalPath(workspaceRoot, *configFile))
 	if err != nil {
 		return err
 	}
-	theme, err := console.NewTheme(*colorMode, *themeName, stdoutIsTerminal)
+	visited := visitedFlags()
+	settings.APIKey = chooseStringFlag(visited, "api-key", *apiKey, settings.APIKey)
+	settings.BaseURL = chooseStringFlag(visited, "base-url", *baseURL, settings.BaseURL)
+	settings.Model = chooseStringFlag(visited, "model", *model, settings.Model)
+	settings.Language = chooseStringFlag(visited, "lang", *language, settings.Language)
+	settings.ColorMode = chooseStringFlag(visited, "color", *colorMode, settings.ColorMode)
+	settings.Theme = chooseStringFlag(visited, "theme", *themeName, settings.Theme)
+	settings.SkillsDir = chooseStringFlag(visited, "skills-dir", *skillsDir, settings.SkillsDir)
+	settings.SessionFile = chooseStringFlag(visited, "session-file", *sessionFile, settings.SessionFile)
+	settings.LogFile = chooseStringFlag(visited, "log-file", *logFile, settings.LogFile)
+	settings.RequestTimeoutSec = chooseIntFlag(visited, "request-timeout-sec", *reqTimeout, settings.RequestTimeoutSec)
+	settings.MaxHistoryMessages = chooseIntFlag(visited, "max-history-messages", *maxHistory, settings.MaxHistoryMessages)
+	settings.MaxSteps = chooseIntFlag(visited, "max-steps", *maxSteps, settings.MaxSteps)
+	settings.AutoApprove = chooseBoolFlag(visited, "auto-approve", *autoApprove, settings.AutoApprove)
+	settings.AllowShell = chooseBoolFlag(visited, "allow-shell", *allowShell, settings.AllowShell)
+	if err := validateRuntimeSettings(settings); err != nil {
+		return err
+	}
+
+	skillRoot := resolveSkillsRoot(workspaceRoot, settings.SkillsDir)
+	sessionPath := sessionstore.ResolvePath(workspaceRoot, settings.SessionFile)
+	logPath := resolveOptionalPath(workspaceRoot, settings.LogFile)
+	stdinReader := bufio.NewReader(os.Stdin)
+	stdinIsTerminal := isTerminal(os.Stdin)
+	stdoutIsTerminal := isTerminal(os.Stdout)
+	messages, err := i18n.New(settings.Language)
+	if err != nil {
+		return err
+	}
+	theme, err := console.NewTheme(settings.ColorMode, settings.Theme, stdoutIsTerminal)
 	if err != nil {
 		return err
 	}
@@ -95,13 +117,13 @@ func run() error {
 		defer logger.Close()
 	}
 
-	client := openai.NewClient(*baseURL, *apiKey, *model, time.Duration(*reqTimeout)*time.Second)
+	client := openai.NewClient(settings.BaseURL, settings.APIKey, settings.Model, time.Duration(settings.RequestTimeoutSec)*time.Second)
 	sharedInput := console.NewSharedLineInput(stdinReader, os.Stdin, stdinIsTerminal)
 	choicePrompter := console.NewChoicePrompter(sharedInput, os.Stdout, stdinIsTerminal, messages, theme)
 	agentTools := tools.Default(tools.Options{
 		RootDir:        workspaceRoot,
 		SkillsDir:      skillRoot,
-		AllowShell:     *allowShell,
+		AllowShell:     settings.AllowShell,
 		ChoicePrompter: choicePrompter,
 	})
 	var reporter *console.EventReporter
@@ -118,15 +140,15 @@ func run() error {
 	)
 	runner := agent.New(agent.Config{
 		RootDir:                   workspaceRoot,
-		MaxSteps:                  *maxSteps,
-		MaxHistoryMessages:        *maxHistory,
+		MaxSteps:                  settings.MaxSteps,
+		MaxHistoryMessages:        settings.MaxHistoryMessages,
 		OutputLanguageInstruction: messages.AssistantLanguageInstruction(),
 		EnableStreaming:           reporter != nil && stdoutIsTerminal,
 		Client:                    client,
 		Tools:                     agentTools,
 		EventSink:                 eventSink,
 		ApproverFactory: func() policy.Approver {
-			return policy.NewCLIApprover(sharedInput, os.Stdout, stdinIsTerminal, *autoApprove, messages)
+			return policy.NewCLIApprover(sharedInput, os.Stdout, stdinIsTerminal, settings.AutoApprove, messages)
 		},
 	})
 	skillStore := skills.NewStore(skillRoot)
@@ -948,6 +970,48 @@ func resolveOptionalPath(workspaceRoot, configured string) string {
 		return configured
 	}
 	return filepath.Join(workspaceRoot, configured)
+}
+
+func visitedFlags() map[string]bool {
+	set := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) {
+		set[f.Name] = true
+	})
+	return set
+}
+
+func chooseStringFlag(visited map[string]bool, name, value, fallback string) string {
+	if visited[name] {
+		return value
+	}
+	return fallback
+}
+
+func chooseIntFlag(visited map[string]bool, name string, value, fallback int) int {
+	if visited[name] {
+		return value
+	}
+	return fallback
+}
+
+func chooseBoolFlag(visited map[string]bool, name string, value, fallback bool) bool {
+	if visited[name] {
+		return value
+	}
+	return fallback
+}
+
+func validateRuntimeSettings(settings config.Settings) error {
+	switch {
+	case settings.RequestTimeoutSec <= 0:
+		return fmt.Errorf("request timeout must be greater than zero")
+	case settings.MaxHistoryMessages <= 0:
+		return fmt.Errorf("max history messages must be greater than zero")
+	case settings.MaxSteps <= 0:
+		return fmt.Errorf("max steps must be greater than zero")
+	default:
+		return nil
+	}
 }
 
 func loadNamedSkills(store *skills.Store, names []string) ([]skills.Skill, error) {

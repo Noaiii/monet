@@ -27,7 +27,7 @@ The project uses only the Go standard library.
 cmd/monet            CLI entrypoint
 internal/agent       agent loop and orchestration
 internal/console     interactive terminal input handling
-internal/config      environment-backed configuration
+internal/config      layered defaults / config / env resolution
 internal/contextmgr  session history compaction
 internal/i18n        zh/en language catalog
 internal/llm         provider types
@@ -69,6 +69,7 @@ If `-prompt` is omitted and there is no positional prompt argument, `monet` beha
 Useful flags:
 
 - `-root`: workspace root to operate in. Defaults to the current directory.
+- `-config`: optional config file path. When omitted, Monet will look for `~/.config/monet/config.json` and `<root>/.monet.json`.
 - `-skills-dir`: skills directory. Defaults to `skills` under the workspace root.
 - `-session-file`: optional path to save session state for later resume.
 - `-log-file`: optional JSONL task log file.
@@ -94,6 +95,7 @@ go run ./cmd/monet -lang zh -prompt "总结这个仓库"
 go run ./cmd/monet -session-file .monet/session.json
 go run ./cmd/monet -session-file .monet/session.json -resume
 go run ./cmd/monet -log-file .monet/task.log -session-file .monet/session.json
+go run ./cmd/monet -config .monet.json
 echo "Summarize this repo" | ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ./monet -api-key "$OPENAI_API_KEY" -base-url https://example.com/v1 -model my-model
 ```
@@ -129,6 +131,54 @@ Monet can write JSONL task logs for later inspection.
 - current events include user turns, tool calls, tool results, and assistant responses
 
 The same event stream now also drives interactive progress output for tool calls.
+
+## Config File
+
+Monet now supports a small JSON config file layer.
+
+Lookup order:
+
+1. built-in defaults
+2. global config: `~/.config/monet/config.json`
+3. workspace config: `<root>/.monet.json`
+4. environment variables
+5. command-line flags
+
+If you pass `-config <path>`, Monet loads only that file instead of the auto-discovered ones.
+
+Example workspace config:
+
+```json
+{
+  "model": "gpt-4.1-mini",
+  "language": "zh",
+  "theme": "ocean",
+  "session_file": ".monet/session.json",
+  "log_file": ".monet/task.log",
+  "request_timeout_sec": 300,
+  "max_history_messages": 12,
+  "max_steps": 8,
+  "allow_shell": true
+}
+```
+
+Current config-file fields:
+
+- `base_url`
+- `model`
+- `language`
+- `color`
+- `theme`
+- `skills_dir`
+- `session_file`
+- `log_file`
+- `request_timeout_sec`
+- `max_history_messages`
+- `max_steps`
+- `allow_shell`
+- `auto_approve`
+
+`OPENAI_API_KEY` remains environment/flag based by default.
 
 ## Skills
 

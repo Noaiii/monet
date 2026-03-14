@@ -1,6 +1,11 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestLoadUsesLocaleBasedLanguageFallback(t *testing.T) {
 	t.Setenv("MONET_LANG", "")
@@ -45,5 +50,92 @@ func TestLoadReadsColorAndThemeFromEnv(t *testing.T) {
 	}
 	if env.Theme != "sunset" {
 		t.Fatalf("expected theme sunset, got %q", env.Theme)
+	}
+}
+
+func TestResolvePrefersWorkspaceConfigOverGlobalConfig(t *testing.T) {
+	workspace := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeConfigFile(t, filepath.Join(home, ".config", "monet", "config.json"), `{"model":"global-model","theme":"ocean"}`)
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{"model":"workspace-model"}`)
+
+	settings, paths, err := Resolve(workspace, "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.Model != "workspace-model" {
+		t.Fatalf("expected workspace model, got %q", settings.Model)
+	}
+	if settings.Theme != "ocean" {
+		t.Fatalf("expected global theme fallback, got %q", settings.Theme)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("expected two loaded config files, got %v", paths)
+	}
+}
+
+func TestResolveExplicitConfigPathOverridesDiscovery(t *testing.T) {
+	workspace := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeConfigFile(t, filepath.Join(home, ".config", "monet", "config.json"), `{"model":"global-model"}`)
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{"model":"workspace-model"}`)
+	explicitPath := filepath.Join(t.TempDir(), "monet.json")
+	writeConfigFile(t, explicitPath, `{"model":"explicit-model","max_steps":16}`)
+
+	settings, paths, err := Resolve(workspace, explicitPath)
+	if err != nil {
+		t.Fatalf("resolve explicit config: %v", err)
+	}
+	if settings.Model != "explicit-model" || settings.MaxSteps != 16 {
+		t.Fatalf("unexpected explicit settings: %+v", settings)
+	}
+	if len(paths) != 1 || paths[0] != explicitPath {
+		t.Fatalf("unexpected loaded paths: %v", paths)
+	}
+}
+
+func TestResolveEnvOverridesConfigFile(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{"model":"workspace-model","request_timeout_sec":480}`)
+	t.Setenv("OPENAI_MODEL", "env-model")
+
+	settings, _, err := Resolve(workspace, "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.Model != "env-model" {
+		t.Fatalf("expected env to override config model, got %q", settings.Model)
+	}
+	if settings.RequestTimeoutSec != 480 {
+		t.Fatalf("expected config timeout to remain, got %d", settings.RequestTimeoutSec)
+	}
+}
+
+func TestLoadFileRejectsUnknownFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "monet.json")
+	writeConfigFile(t, path, `{"unknown":true}`)
+
+	if _, err := LoadFile(path); err == nil {
+		t.Fatal("expected unknown field error")
+	}
+}
+
+func TestResolveRejectsMissingExplicitConfig(t *testing.T) {
+	if _, _, err := Resolve(t.TempDir(), filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("expected missing config error")
+	}
+}
+
+func writeConfigFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(strings.TrimSpace(content)), 0o644); err != nil {
+		t.Fatalf("write config file: %v", err)
 	}
 }
