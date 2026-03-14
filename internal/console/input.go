@@ -1,4 +1,4 @@
-package main
+package console
 
 import (
 	"bufio"
@@ -9,11 +9,11 @@ import (
 	"unicode/utf8"
 )
 
-type lineInput interface {
+type LineInput interface {
 	ReadLine(prompt string, out io.Writer) (string, error)
 }
 
-func newLineInput(reader *bufio.Reader, file *os.File, stdinIsTerminal bool) lineInput {
+func NewLineInput(reader *bufio.Reader, file *os.File, stdinIsTerminal bool) LineInput {
 	if reader == nil {
 		reader = bufio.NewReader(strings.NewReader(""))
 	}
@@ -209,4 +209,15 @@ func isWideRune(r rune) bool {
 		(r >= 0xfe30 && r <= 0xfe6f) ||
 		(r >= 0xff00 && r <= 0xff60) ||
 		(r >= 0xffe0 && r <= 0xffe6))
+}
+
+func readLine(reader *bufio.Reader) (string, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		if err == io.EOF && line != "" {
+			return line, nil
+		}
+		return "", err
+	}
+	return line, nil
 }

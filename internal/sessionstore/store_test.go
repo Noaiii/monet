@@ -1,4 +1,4 @@
-package main
+package sessionstore
 
 import (
 	"os"
@@ -9,9 +9,9 @@ import (
 	"monet/internal/skills"
 )
 
-func TestSavePersistedSessionRoundTrip(t *testing.T) {
+func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.json")
-	want := persistedSession{
+	want := PersistedSession{
 		Session: agent.SessionState{
 			SystemAdditionOrder: []string{"conversation_summary"},
 			SystemAdditions: map[string]string{
@@ -21,11 +21,11 @@ func TestSavePersistedSessionRoundTrip(t *testing.T) {
 		ActiveSkills: []string{"backend-review"},
 	}
 
-	if err := savePersistedSession(path, want); err != nil {
+	if err := Save(path, want); err != nil {
 		t.Fatalf("save session: %v", err)
 	}
 
-	got, err := loadPersistedSession(path)
+	got, err := Load(path)
 	if err != nil {
 		t.Fatalf("load session: %v", err)
 	}
@@ -43,20 +43,20 @@ func TestPrepareInitialSessionRestoresPersistedSkillsAndMergesExplicitOnes(t *te
 	mustWriteSkillFile(t, skillsRoot, "frontend-review", "# Frontend Review\n\nReview frontend changes carefully.")
 
 	sessionFile := filepath.Join(t.TempDir(), "session.json")
-	if err := savePersistedSession(sessionFile, persistedSession{
+	if err := Save(sessionFile, PersistedSession{
 		ActiveSkills: []string{"backend-review"},
 	}); err != nil {
 		t.Fatalf("save session: %v", err)
 	}
 
 	store := skills.NewStore(skillsRoot)
-	explicit, err := loadNamedSkills(store, []string{"frontend-review"})
+	explicit, err := loadNamedSkillsForTest(store, []string{"frontend-review"})
 	if err != nil {
 		t.Fatalf("load explicit skills: %v", err)
 	}
 
 	runner := agent.New(agent.Config{})
-	_, activeSkills, err := prepareInitialSession(runner, store, explicit, sessionFile, true)
+	_, activeSkills, err := PrepareInitialSession(runner, store, explicit, sessionFile, true)
 	if err != nil {
 		t.Fatalf("prepare initial session: %v", err)
 	}
@@ -68,9 +68,9 @@ func TestPrepareInitialSessionRestoresPersistedSkillsAndMergesExplicitOnes(t *te
 	}
 }
 
-func TestResolveSessionFileResolvesRelativeToWorkspace(t *testing.T) {
+func TestResolvePathResolvesRelativeToWorkspace(t *testing.T) {
 	workspace := t.TempDir()
-	got := resolveSessionFile(workspace, "state/session.json")
+	got := ResolvePath(workspace, "state/session.json")
 	want := filepath.Join(workspace, "state/session.json")
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
@@ -79,18 +79,46 @@ func TestResolveSessionFileResolvesRelativeToWorkspace(t *testing.T) {
 
 func TestPrepareInitialSessionRequiresSessionFileForResume(t *testing.T) {
 	runner := agent.New(agent.Config{})
-	_, _, err := prepareInitialSession(runner, nil, nil, "", true)
+	_, _, err := PrepareInitialSession(runner, nil, nil, "", true)
 	if err == nil {
 		t.Fatal("expected resume without session file to fail")
 	}
 }
 
-func TestSavePersistedSessionCreatesParentDirectory(t *testing.T) {
+func TestSaveCreatesParentDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "session.json")
-	if err := savePersistedSession(path, persistedSession{}); err != nil {
+	if err := Save(path, PersistedSession{}); err != nil {
 		t.Fatalf("save session: %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("stat session file: %v", err)
 	}
+}
+
+func mustWriteSkillFile(t *testing.T, root, name, content string) {
+	t.Helper()
+
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir skill dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write skill file: %v", err)
+	}
+}
+
+func loadNamedSkillsForTest(store *skills.Store, names []string) ([]skills.Skill, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+
+	var out []skills.Skill
+	for _, name := range names {
+		skill, err := store.Load(name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, skill)
+	}
+	return out, nil
 }

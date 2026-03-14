@@ -26,12 +26,14 @@ The project uses only the Go standard library.
 ```text
 cmd/monet            CLI entrypoint
 internal/agent       agent loop and orchestration
+internal/console     interactive terminal input handling
 internal/config      environment-backed configuration
 internal/contextmgr  session history compaction
 internal/i18n        zh/en language catalog
 internal/llm         provider types
 internal/llm/openai  OpenAI-compatible client
 internal/policy      approval policy and CLI approver
+internal/sessionstore session save/load helpers
 internal/skills      local skill discovery and prompt building
 internal/tools       local tools for files, search, edits, shell
 ```

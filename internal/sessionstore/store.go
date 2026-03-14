@@ -1,4 +1,4 @@
-package main
+package sessionstore
 
 import (
 	"encoding/json"
@@ -11,12 +11,12 @@ import (
 	"monet/internal/skills"
 )
 
-type persistedSession struct {
+type PersistedSession struct {
 	Session      agent.SessionState `json:"session"`
 	ActiveSkills []string           `json:"active_skills,omitempty"`
 }
 
-func resolveSessionFile(workspaceRoot, configured string) string {
+func ResolvePath(workspaceRoot, configured string) string {
 	configured = strings.TrimSpace(configured)
 	if configured == "" {
 		return ""
@@ -27,20 +27,20 @@ func resolveSessionFile(workspaceRoot, configured string) string {
 	return filepath.Join(workspaceRoot, configured)
 }
 
-func loadPersistedSession(path string) (persistedSession, error) {
+func Load(path string) (PersistedSession, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return persistedSession{}, err
+		return PersistedSession{}, err
 	}
 
-	var state persistedSession
+	var state PersistedSession
 	if err := json.Unmarshal(content, &state); err != nil {
-		return persistedSession{}, fmt.Errorf("decode session file: %w", err)
+		return PersistedSession{}, fmt.Errorf("decode session file: %w", err)
 	}
 	return state, nil
 }
 
-func savePersistedSession(path string, state persistedSession) error {
+func Save(path string, state PersistedSession) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
@@ -63,7 +63,7 @@ func savePersistedSession(path string, state persistedSession) error {
 	return nil
 }
 
-func prepareInitialSession(runner *agent.Agent, skillStore *skills.Store, explicitSkills []skills.Skill, sessionFile string, resume bool) (*agent.Session, []skills.Skill, error) {
+func PrepareInitialSession(runner *agent.Agent, skillStore *skills.Store, explicitSkills []skills.Skill, sessionFile string, resume bool) (*agent.Session, []skills.Skill, error) {
 	session := runner.NewSession()
 	activeSkills := append([]skills.Skill(nil), explicitSkills...)
 
@@ -74,7 +74,7 @@ func prepareInitialSession(runner *agent.Agent, skillStore *skills.Store, explic
 		return nil, nil, fmt.Errorf("-resume requires -session-file")
 	}
 
-	persisted, err := loadPersistedSession(sessionFile)
+	persisted, err := Load(sessionFile)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load session file: %w", err)
 	}
@@ -82,6 +82,13 @@ func prepareInitialSession(runner *agent.Agent, skillStore *skills.Store, explic
 	session = runner.NewSessionFromState(persisted.Session)
 	activeSkills = mergeSkillSets(loadExistingSkills(skillStore, persisted.ActiveSkills), activeSkills)
 	return session, activeSkills, nil
+}
+
+func StateFromSession(session *agent.Session, activeSkills []skills.Skill) PersistedSession {
+	return PersistedSession{
+		Session:      session.Snapshot(),
+		ActiveSkills: skillNames(activeSkills),
+	}
 }
 
 func loadExistingSkills(store *skills.Store, names []string) []skills.Skill {
@@ -127,13 +134,6 @@ func mergeSkillSets(saved []skills.Skill, explicit []skills.Skill) []skills.Skil
 		seen[skill.Name] = struct{}{}
 	}
 	return out
-}
-
-func persistedStateFromSession(session *agent.Session, activeSkills []skills.Skill) persistedSession {
-	return persistedSession{
-		Session:      session.Snapshot(),
-		ActiveSkills: skillNames(activeSkills),
-	}
 }
 
 func skillNames(items []skills.Skill) []string {

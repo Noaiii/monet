@@ -15,9 +15,11 @@ import (
 
 	"monet/internal/agent"
 	"monet/internal/config"
+	"monet/internal/console"
 	"monet/internal/i18n"
 	openai "monet/internal/llm/openai"
 	"monet/internal/policy"
+	"monet/internal/sessionstore"
 	"monet/internal/skills"
 	"monet/internal/tools"
 )
@@ -63,7 +65,7 @@ func run() error {
 		return fmt.Errorf("resolve root: %w", err)
 	}
 	skillRoot := resolveSkillsRoot(workspaceRoot, *skillsDir)
-	sessionPath := resolveSessionFile(workspaceRoot, *sessionFile)
+	sessionPath := sessionstore.ResolvePath(workspaceRoot, *sessionFile)
 	stdinReader := bufio.NewReader(os.Stdin)
 	messages, err := i18n.New(*language)
 	if err != nil {
@@ -89,7 +91,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	initialSession, loadedSkills, err := prepareInitialSession(runner, skillStore, explicitSkills, sessionPath, *resume)
+	initialSession, loadedSkills, err := sessionstore.PrepareInitialSession(runner, skillStore, explicitSkills, sessionPath, *resume)
 	if err != nil {
 		return err
 	}
@@ -110,7 +112,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if err := savePersistedSession(sessionPath, persistedStateFromSession(session, loadedSkills)); err != nil {
+		if err := sessionstore.Save(sessionPath, sessionstore.StateFromSession(session, loadedSkills)); err != nil {
 			return err
 		}
 		fmt.Println(result)
@@ -174,7 +176,7 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 
 func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
 	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages)
-	lineInput := newLineInput(reader, inputFile, stdinIsTerminal)
+	lineInput := console.NewLineInput(reader, inputFile, stdinIsTerminal)
 
 	printInteractiveBanner(out, messages, state.activeSkillNames())
 
@@ -185,7 +187,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 		line, err := lineInput.ReadLine("monet> ", out)
 		if err == io.EOF {
-			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
 			}
 			fmt.Fprintln(out)
@@ -202,7 +204,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 
 		switch input {
 		case "/exit", "/quit":
-			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
 			}
 			return nil
@@ -211,7 +213,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			continue
 		case "/clear":
 			state.resetSession()
-			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
 			}
 			fmt.Fprintln(out, messages.SessionCleared())
@@ -224,7 +226,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			continue
 		}
 		if handled {
-			if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
 			}
 			continue
@@ -240,7 +242,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			fmt.Fprintf(errOut, "error: %v\n\n", err)
 			continue
 		}
-		if err := savePersistedSession(sessionFile, persistedStateFromSession(state.session, state.activeSkillSlice())); err != nil {
+		if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 			return err
 		}
 
@@ -249,17 +251,6 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			fmt.Fprintln(out)
 		}
 	}
-}
-
-func readLine(reader *bufio.Reader) (string, error) {
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		if err == io.EOF && line != "" {
-			return line, nil
-		}
-		return "", err
-	}
-	return line, nil
 }
 
 func startWaitingNotice(out io.Writer, messages i18n.Messages) func() {
