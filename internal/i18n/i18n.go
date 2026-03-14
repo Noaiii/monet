@@ -75,6 +75,9 @@ type catalog struct {
 	taskInputQueued                  string
 	taskContinuingQueuedInput        string
 	taskQueuedInputDroppedAfterError string
+	noRetryAvailable                 string
+	noContinuableTask                string
+	recoveryHint                     string
 	noActiveTask                     string
 	statusHeader                     string
 	statusCurrentTool                func(string) string
@@ -104,6 +107,8 @@ var catalogs = map[string]catalog{
 			"/help  查看帮助",
 			"/clear 清空当前会话历史",
 			"/status 查看当前运行状态",
+			"/continue 继续当前计划或恢复最近失败任务",
+			"/retry  原样重试最近失败任务",
 			"/cancel 取消当前运行中的任务",
 			"/plan show         查看当前计划",
 			"/plan run          继续执行当前计划",
@@ -209,6 +214,9 @@ var catalogs = map[string]catalog{
 		taskInputQueued:                  "已记录补充输入，本轮结束后继续处理。",
 		taskContinuingQueuedInput:        "继续处理刚才记录的补充输入...",
 		taskQueuedInputDroppedAfterError: "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。",
+		noRetryAvailable:                 "当前没有可重试的请求。",
+		noContinuableTask:                "当前没有可继续的任务或计划。",
+		recoveryHint:                     "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。",
 		noActiveTask:                     "当前没有运行中的任务。",
 		statusHeader:                     "当前状态",
 		statusCurrentTool:                func(name string) string { return "当前工具: " + name },
@@ -248,6 +256,8 @@ var catalogs = map[string]catalog{
 			"/help  Show help",
 			"/clear Clear current session history",
 			"/status Show current running status",
+			"/continue Continue the current plan or the most recent failed task",
+			"/retry  Retry the most recent failed task as-is",
 			"/cancel Cancel the current running task",
 			"/plan show         Show the current plan",
 			"/plan run          Continue the current plan",
@@ -353,6 +363,9 @@ var catalogs = map[string]catalog{
 		taskInputQueued:                  "Queued your follow-up input for the next turn.",
 		taskContinuingQueuedInput:        "Continuing with the queued follow-up input...",
 		taskQueuedInputDroppedAfterError: "The turn failed, so the queued follow-up input was not run automatically. Send it again if you still want to continue.",
+		noRetryAvailable:                 "There is no recent failed task to retry.",
+		noContinuableTask:                "There is no task or plan to continue.",
+		recoveryHint:                     "Use /continue to resume the current plan or recover the last failed/cancelled request. Use /retry to rerun the most recent failed request as-is.",
 		noActiveTask:                     "No task is currently running.",
 		statusHeader:                     "Current status",
 		statusCurrentTool:                func(name string) string { return "Current tool: " + name },
@@ -654,6 +667,18 @@ func (m Messages) TaskContinuingQueuedInput() string {
 
 func (m Messages) TaskQueuedInputDroppedAfterError() string {
 	return m.catalog().taskQueuedInputDroppedAfterError
+}
+
+func (m Messages) NoRetryAvailable() string {
+	return m.catalog().noRetryAvailable
+}
+
+func (m Messages) NoContinuableTask() string {
+	return m.catalog().noContinuableTask
+}
+
+func (m Messages) RecoveryHint() string {
+	return m.catalog().recoveryHint
 }
 
 func (m Messages) NoActiveTask() string {

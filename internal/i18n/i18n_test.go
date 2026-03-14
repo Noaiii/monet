@@ -53,4 +53,13 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.TaskQueuedInputDroppedAfterError(); got != "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。" {
 		t.Fatalf("unexpected dropped queued input text: %q", got)
 	}
+	if got := msgs.NoRetryAvailable(); got != "当前没有可重试的请求。" {
+		t.Fatalf("unexpected no retry text: %q", got)
+	}
+	if got := msgs.NoContinuableTask(); got != "当前没有可继续的任务或计划。" {
+		t.Fatalf("unexpected no continuable task text: %q", got)
+	}
+	if got := msgs.RecoveryHint(); got != "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。" {
+		t.Fatalf("unexpected recovery hint text: %q", got)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -414,6 +415,134 @@ func TestRunInteractivePlanRunExecutesPendingPlan(t *testing.T) {
 	}
 }
 
+func TestRunInteractiveRetryReplaysLastFailedPrompt(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &stubClient{
+		errs: []error{
+			errors.New("send request: lookup provider.example: no such host"),
+		},
+		responses: []llm.Response{
+			{Content: "重试成功"},
+		},
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"修复这个错误",
+		"/retry",
+		"/exit",
+	))
+
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		nil,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	if len(client.requests) != 2 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+	for i, req := range client.requests {
+		if len(req.Messages) != 1 || req.Messages[0].Content != "修复这个错误" {
+			t.Fatalf("unexpected request %d messages: %+v", i, req.Messages)
+		}
+	}
+	if !strings.Contains(stdout.String(), "重试成功") {
+		t.Fatalf("missing retry success output: %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), messages.RecoveryHint()) {
+		t.Fatalf("missing recovery hint: %q", stderr.String())
+	}
+}
+
+func TestRunInteractiveContinueRunsPendingPlan(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &stubClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修改代码"},
+			{Content: "已完成检查"},
+			{Content: "已完成修改"},
+			{Content: "继续执行完成"},
+		},
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败"); err != nil {
+		t.Fatalf("build pending plan: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"/continue",
+		"/exit",
+	))
+
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		session,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	if !strings.Contains(stdout.String(), "继续执行完成") {
+		t.Fatalf("missing continue execution result: %q", stdout.String())
+	}
+}
+
 func TestLoadNamedSkillsDeduplicates(t *testing.T) {
 	root := t.TempDir()
 	mustWriteSkillFile(t, root, "backend-review", "# Backend Review\n\nReview backend changes carefully.")
@@ -429,6 +558,7 @@ func TestLoadNamedSkillsDeduplicates(t *testing.T) {
 
 type stubClient struct {
 	delay     time.Duration
+	errs      []error
 	responses []llm.Response
 	requests  []llm.Request
 }
@@ -437,6 +567,13 @@ func (c *stubClient) Create(_ context.Context, req llm.Request) (llm.Response, e
 	c.requests = append(c.requests, req)
 	if c.delay > 0 {
 		time.Sleep(c.delay)
+	}
+	if len(c.errs) > 0 {
+		err := c.errs[0]
+		c.errs = c.errs[1:]
+		if err != nil {
+			return llm.Response{}, err
+		}
 	}
 	if len(c.responses) == 0 {
 		return llm.Response{}, nil
