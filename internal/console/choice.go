@@ -1,7 +1,6 @@
 package console
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -14,16 +13,16 @@ import (
 )
 
 type ChoicePrompter struct {
-	reader      *bufio.Reader
+	input       LineInput
 	out         io.Writer
 	interactive bool
 	messages    i18n.Messages
 	theme       Theme
 }
 
-func NewChoicePrompter(reader *bufio.Reader, out io.Writer, interactive bool, messages i18n.Messages, theme Theme) *ChoicePrompter {
+func NewChoicePrompter(input LineInput, out io.Writer, interactive bool, messages i18n.Messages, theme Theme) *ChoicePrompter {
 	return &ChoicePrompter{
-		reader:      reader,
+		input:       input,
 		out:         out,
 		interactive: interactive,
 		messages:    messages,
@@ -35,7 +34,7 @@ func (p *ChoicePrompter) PromptChoice(ctx context.Context, prompt string, option
 	if p == nil {
 		return tools.ChoiceOption{}, fmt.Errorf("this action requires a user choice; rerun in interactive mode")
 	}
-	if !p.interactive || p.reader == nil {
+	if !p.interactive || p.input == nil {
 		return tools.ChoiceOption{}, errors.New(p.messages.ChoiceRequiredNonInteractive())
 	}
 
@@ -54,9 +53,7 @@ func (p *ChoicePrompter) PromptChoice(ctx context.Context, prompt string, option
 			line += fmt.Sprintf(" [%s]", option.ID)
 			fmt.Fprintln(p.out, p.theme.Info(line))
 		}
-		fmt.Fprint(p.out, p.theme.Prompt(p.messages.ChoicePrompt()))
-
-		line, err := p.reader.ReadString('\n')
+		line, err := p.input.ReadLine(p.theme.Prompt(p.messages.ChoicePrompt()), p.out)
 		if err != nil && err != io.EOF {
 			return tools.ChoiceOption{}, fmt.Errorf("read choice input: %w", err)
 		}

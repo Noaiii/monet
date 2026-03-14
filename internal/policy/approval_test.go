@@ -1,9 +1,9 @@
 package policy
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"testing"
 
 	"monet/internal/i18n"
@@ -36,9 +36,8 @@ func TestCLIApproverAllowsAndRemembersByTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
 	}
-	input := bytes.NewBufferString("a\n")
 	var output bytes.Buffer
-	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false, messages)
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"a"}}, &output, true, false, messages)
 
 	if err := approver.Approve(context.Background(), Request{
 		ToolName: "run_command",
@@ -60,9 +59,8 @@ func TestCLIApproverAlwaysScopesToRiskBucket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
 	}
-	input := bytes.NewBufferString("a\ny\n")
 	var output bytes.Buffer
-	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false, messages)
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"a", "y"}}, &output, true, false, messages)
 
 	if err := approver.Approve(context.Background(), Request{
 		ToolName: "run_command",
@@ -88,9 +86,8 @@ func TestCLIApproverDenies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
 	}
-	input := bytes.NewBufferString("n\n")
 	var output bytes.Buffer
-	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false, messages)
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"n"}}, &output, true, false, messages)
 
 	if err := approver.Approve(context.Background(), Request{ToolName: "apply_patch"}); err == nil {
 		t.Fatal("expected deny error")
@@ -113,9 +110,8 @@ func TestCLIApproverRendersRiskReasonAndSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new messages: %v", err)
 	}
-	input := bytes.NewBufferString("y\n")
 	var output bytes.Buffer
-	approver := NewCLIApprover(bufio.NewReader(input), &output, true, false, messages)
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"y"}}, &output, true, false, messages)
 
 	if err := approver.Approve(context.Background(), Request{
 		ToolName: "run_command",
@@ -130,4 +126,18 @@ func TestCLIApproverRendersRiskReasonAndSummary(t *testing.T) {
 			t.Fatalf("missing %q in %q", want, rendered)
 		}
 	}
+}
+
+type stubLineReader struct {
+	lines []string
+	index int
+}
+
+func (r *stubLineReader) ReadLine(_ string, _ io.Writer) (string, error) {
+	if r.index >= len(r.lines) {
+		return "", io.EOF
+	}
+	line := r.lines[r.index]
+	r.index++
+	return line + "\n", nil
 }

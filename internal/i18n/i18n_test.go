@@ -44,4 +44,10 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.PlanStepRunning(1, 3, "检查仓库"); got != "计划步骤 1/3 进行中: 检查仓库" {
 		t.Fatalf("unexpected running plan text: %q", got)
 	}
+	if got := msgs.TaskInputQueued(); got != "已记录补充输入，本轮结束后继续处理。" {
+		t.Fatalf("unexpected queued task input text: %q", got)
+	}
+	if got := msgs.TaskContinuingQueuedInput(); got != "继续处理刚才记录的补充输入..." {
+		t.Fatalf("unexpected continue queued input text: %q", got)
+	}
 }

@@ -14,6 +14,7 @@ const (
 	planStatusInProgress = "in_progress"
 	planStatusCompleted  = "completed"
 	planStatusFailed     = "failed"
+	planStatusSkipped    = "skipped"
 
 	maxPlanSteps = 6
 )
@@ -196,6 +197,7 @@ func (s *Session) generatePlan(ctx context.Context, messages []llm.Message, syst
 		Type:    "plan_created",
 		Turn:    s.turn,
 		Content: plan.Raw,
+		Plan:    RenderExecutionPlan(plan),
 	})
 	return plan, resp.Usage, nil
 }
@@ -317,7 +319,7 @@ func nextPendingPlanStep(plan *ExecutionPlan) int {
 		return 0
 	}
 	for index, step := range plan.Steps {
-		if step.Status != planStatusCompleted {
+		if step.Status != planStatusCompleted && step.Status != planStatusSkipped {
 			return index
 		}
 	}
@@ -344,6 +346,7 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 			PlanIndex: index + 1,
 			PlanTotal: len(plan.Steps),
 			Content:   plan.Steps[index].Title,
+			Plan:      RenderExecutionPlan(plan),
 		})
 
 		// Each plan step is executed as its own focused sub-turn so the model can
@@ -375,6 +378,7 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 			PlanIndex: index + 1,
 			PlanTotal: len(plan.Steps),
 			Content:   plan.Steps[index].Title,
+			Plan:      RenderExecutionPlan(plan),
 		})
 	}
 
@@ -440,4 +444,31 @@ func (s *Session) planProgressSummary() string {
 		return ""
 	}
 	return strings.Join(completed, ", ")
+}
+
+func RenderExecutionPlan(plan *ExecutionPlan) string {
+	if plan == nil || len(plan.Steps) == 0 {
+		return ""
+	}
+
+	var lines []string
+	for index, step := range plan.Steps {
+		lines = append(lines, fmt.Sprintf("%d. [%s] %s", index+1, planStatusMarker(step.Status), step.Title))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func planStatusMarker(status string) string {
+	switch status {
+	case planStatusCompleted:
+		return "x"
+	case planStatusInProgress:
+		return ">"
+	case planStatusSkipped:
+		return "-"
+	case planStatusFailed:
+		return "!"
+	default:
+		return " "
+	}
 }

@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"testing"
 	"time"
 
@@ -102,6 +103,26 @@ func TestEventReporterPrintsTurnFailures(t *testing.T) {
 
 	if !bytes.Contains(out.Bytes(), []byte("本轮执行失败")) || !bytes.Contains(out.Bytes(), []byte("缩小任务")) {
 		t.Fatalf("unexpected output: %q", out.String())
+	}
+}
+
+func TestEventReporterSkipsCancelledTurnFailure(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	if err := reporter.WriteEvent(agent.Event{
+		Type:  "turn_error",
+		Error: context.Canceled.Error(),
+	}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	if out.Len() != 0 {
+		t.Fatalf("expected cancelled turn to stay quiet, got %q", out.String())
 	}
 }
 

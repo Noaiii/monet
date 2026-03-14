@@ -23,6 +23,84 @@ func NewLineInput(reader *bufio.Reader, file *os.File, stdinIsTerminal bool) Lin
 	return &bufferedLineInput{reader: reader}
 }
 
+func NewBufferedLineInput(reader *bufio.Reader) LineInput {
+	if reader == nil {
+		reader = bufio.NewReader(strings.NewReader(""))
+	}
+	return &bufferedLineInput{reader: reader}
+}
+
+type SharedLineInput struct {
+	lineInput       LineInput
+	file            *os.File
+	stdinIsTerminal bool
+	lease           chan struct{}
+}
+
+// SharedLineInput serializes all terminal reads so the main prompt, approval
+// prompts, and choice prompts do not compete for stdin while still allowing the
+// interactive loop to opportunistically poll for foreground commands.
+func NewSharedLineInput(reader *bufio.Reader, file *os.File, stdinIsTerminal bool) *SharedLineInput {
+	lease := make(chan struct{}, 1)
+	lease <- struct{}{}
+	return &SharedLineInput{
+		lineInput:       NewLineInput(reader, file, stdinIsTerminal),
+		file:            file,
+		stdinIsTerminal: stdinIsTerminal,
+		lease:           lease,
+	}
+}
+
+func (i *SharedLineInput) ReadLine(prompt string, out io.Writer) (string, error) {
+	if i == nil || i.lineInput == nil {
+		return "", io.EOF
+	}
+
+	release := i.acquire()
+	defer release()
+	return i.lineInput.ReadLine(prompt, out)
+}
+
+func (i *SharedLineInput) TryReadLine(prompt string, out io.Writer) (string, bool, error) {
+	if i == nil || i.lineInput == nil || i.file == nil || !i.stdinIsTerminal {
+		return "", false, nil
+	}
+	if !stdinReady(i.file) {
+		return "", false, nil
+	}
+
+	release, ok := i.tryAcquire()
+	if !ok {
+		return "", false, nil
+	}
+	defer release()
+
+	if !stdinReady(i.file) {
+		return "", false, nil
+	}
+
+	line, err := i.lineInput.ReadLine(prompt, out)
+	return line, true, err
+}
+
+func (i *SharedLineInput) acquire() func() {
+	<-i.lease
+	return func() {
+		i.lease <- struct{}{}
+	}
+}
+
+func (i *SharedLineInput) tryAcquire() (func(), bool) {
+	select {
+	case <-i.lease:
+		return func() {
+			i.lease <- struct{}{}
+		}, true
+	default:
+		return nil, false
+	}
+}
+
 type bufferedLineInput struct {
 	reader *bufio.Reader
 }

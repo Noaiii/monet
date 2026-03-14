@@ -110,7 +110,22 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, nil, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		nil,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -176,7 +191,22 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(skillsRoot), nil, nil, "", messages, theme, nil, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(skillsRoot),
+		nil,
+		nil,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -226,7 +256,22 @@ func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
 		"/exit",
 	))
 
-	err = runInteractive(context.Background(), runner, skills.NewStore(filepath.Join(t.TempDir(), "skills")), nil, nil, "", messages, theme, nil, bufio.NewReader(input), nil, false, &stdout, &stderr)
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		nil,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
 	if err != nil {
 		t.Fatalf("run interactive: %v", err)
 	}
@@ -235,6 +280,137 @@ func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), messages.WaitingForResponse()) {
 		t.Fatalf("missing waiting notice: %s", stdout.String())
+	}
+}
+
+func TestRunInteractivePlanCommands(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &stubClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修改代码\n3. 运行测试"},
+		},
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败"); err != nil {
+		t.Fatalf("build pending plan: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"/status",
+		"/plan show",
+		"/plan skip",
+		"/plan move 3 2",
+		"/plan clear",
+		"/exit",
+	))
+
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		session,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	rendered := stdout.String()
+	for _, want := range []string{
+		"当前状态",
+		"当前没有运行中的任务。",
+		"执行计划",
+		"已跳过下一步: 检查仓库",
+		"已将步骤 3 移动到位置 2。",
+		"已清空当前计划。",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in %q", want, rendered)
+		}
+	}
+}
+
+func TestRunInteractivePlanRunExecutesPendingPlan(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &stubClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修改代码"},
+			{Content: "已完成检查"},
+			{Content: "已完成修改"},
+			{Content: "修复完成"},
+		},
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败"); err != nil {
+		t.Fatalf("build pending plan: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"/plan run",
+		"/exit",
+	))
+
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		session,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	if !strings.Contains(stdout.String(), "修复完成") {
+		t.Fatalf("missing plan execution result: %q", stdout.String())
 	}
 }
 

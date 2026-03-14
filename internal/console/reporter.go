@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -186,6 +187,9 @@ func (r *EventReporter) renderLocked(event agent.Event) error {
 			r.animator.Stop()
 		}
 		r.closeStreamLocked()
+		if strings.EqualFold(strings.TrimSpace(event.Error), context.Canceled.Error()) {
+			return nil
+		}
 		return r.writeFailureLocked(SummarizeFailure(r.messages, "", event.Error, event.Content))
 	case "assistant_response":
 		if r.animator != nil {

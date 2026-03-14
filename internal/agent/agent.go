@@ -97,6 +97,7 @@ type Event struct {
 	Turn            int             `json:"turn,omitempty"`
 	Step            int             `json:"step,omitempty"`
 	Content         string          `json:"content,omitempty"`
+	Plan            string          `json:"plan,omitempty"`
 	ToolName        string          `json:"tool_name,omitempty"`
 	ToolCallID      string          `json:"tool_call_id,omitempty"`
 	ToolArgs        json.RawMessage `json:"tool_args,omitempty"`
@@ -292,6 +293,61 @@ func (s *Session) CumulativeUsage() llm.Usage {
 		return llm.Usage{}
 	}
 	return s.cumulativeUsage
+}
+
+func (s *Session) PendingPlan() *ExecutionPlan {
+	if s == nil {
+		return nil
+	}
+	return cloneExecutionPlan(s.pendingPlan)
+}
+
+func (s *Session) ClearPendingPlan() {
+	if s == nil {
+		return
+	}
+	s.pendingPlan = nil
+}
+
+func (s *Session) SkipNextPendingPlanStep() (ExecutionPlanStep, error) {
+	if s == nil || s.pendingPlan == nil || len(s.pendingPlan.Steps) == 0 {
+		return ExecutionPlanStep{}, fmt.Errorf("no pending plan")
+	}
+
+	index := nextPendingPlanStep(s.pendingPlan)
+	if index >= len(s.pendingPlan.Steps) {
+		return ExecutionPlanStep{}, fmt.Errorf("no pending step to skip")
+	}
+
+	s.pendingPlan.Steps[index].Status = planStatusSkipped
+	s.pendingPlan.Steps[index].Summary = "skipped by user"
+	return s.pendingPlan.Steps[index], nil
+}
+
+func (s *Session) MovePendingPlanStep(from, to int) error {
+	if s == nil || s.pendingPlan == nil || len(s.pendingPlan.Steps) == 0 {
+		return fmt.Errorf("no pending plan")
+	}
+	if from < 1 || from > len(s.pendingPlan.Steps) || to < 1 || to > len(s.pendingPlan.Steps) {
+		return fmt.Errorf("step index out of range")
+	}
+	if from == to {
+		return nil
+	}
+
+	from--
+	to--
+	step := s.pendingPlan.Steps[from]
+	steps := append([]ExecutionPlanStep(nil), s.pendingPlan.Steps...)
+	steps = append(steps[:from], steps[from+1:]...)
+	if to >= len(steps) {
+		steps = append(steps, step)
+	} else {
+		steps = append(steps[:to], append([]ExecutionPlanStep{step}, steps[to:]...)...)
+	}
+	s.pendingPlan.Steps = steps
+	s.pendingPlan.Raw = RenderExecutionPlan(s.pendingPlan)
+	return nil
 }
 
 func (s *Session) runTurnWithPlanning(ctx context.Context, prompt string, messages []llm.Message, systemPrompt string) (string, []llm.Message, llm.Usage, error) {

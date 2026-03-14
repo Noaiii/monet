@@ -68,6 +68,24 @@ type catalog struct {
 	choiceInputRetry                 string
 	choiceSelected                   func(string) string
 	choiceRequiredNonInteractive     string
+	taskControlHint                  string
+	taskBusyUseCommands              string
+	taskCancellationRequested        string
+	taskCancelled                    string
+	taskInputQueued                  string
+	taskContinuingQueuedInput        string
+	noActiveTask                     string
+	statusHeader                     string
+	statusCurrentTool                func(string) string
+	statusCurrentStep                func(int, int, string) string
+	noPendingPlan                    string
+	planCleared                      string
+	planSkipped                      func(string) string
+	planMoved                        func(int, int) string
+	planMoveUsage                    string
+	planCommandUsageError            string
+	planBusyCancelFirst              string
+	planRunPrompt                    string
 	usageSummary                     func(int, int, int, int, int, int) string
 }
 
@@ -84,6 +102,13 @@ var catalogs = map[string]catalog{
 		helpLines: []string{
 			"/help  查看帮助",
 			"/clear 清空当前会话历史",
+			"/status 查看当前运行状态",
+			"/cancel 取消当前运行中的任务",
+			"/plan show         查看当前计划",
+			"/plan run          继续执行当前计划",
+			"/plan clear        清空当前计划",
+			"/plan skip         跳过下一步计划",
+			"/plan move a b     调整计划步骤顺序",
 			"/skill list         列出可用 skills",
 			"/skill show         查看当前启用的 skills",
 			"/skill use <name>   启用一个 skill",
@@ -176,6 +201,26 @@ var catalogs = map[string]catalog{
 		choiceInputRetry:             "无效选择，请重新输入编号、ID 或标签。",
 		choiceSelected:               func(label string) string { return "已选择: " + label },
 		choiceRequiredNonInteractive: "当前操作需要用户选择；请在交互模式下运行",
+		taskControlHint:              "任务执行中，可输入 /status 查看进度，/cancel 取消当前任务，或直接输入补充约束排队到下一轮。",
+		taskBusyUseCommands:          "当前任务仍在执行，请使用 /status、/cancel，或直接输入补充约束。",
+		taskCancellationRequested:    "正在取消当前任务...",
+		taskCancelled:                "当前任务已取消。",
+		taskInputQueued:              "已记录补充输入，本轮结束后继续处理。",
+		taskContinuingQueuedInput:    "继续处理刚才记录的补充输入...",
+		noActiveTask:                 "当前没有运行中的任务。",
+		statusHeader:                 "当前状态",
+		statusCurrentTool:            func(name string) string { return "当前工具: " + name },
+		statusCurrentStep: func(index, total int, title string) string {
+			return fmt.Sprintf("当前步骤: %d/%d %s", index, total, title)
+		},
+		noPendingPlan:         "当前没有待执行计划。",
+		planCleared:           "已清空当前计划。",
+		planSkipped:           func(title string) string { return "已跳过下一步: " + title },
+		planMoved:             func(from, to int) string { return fmt.Sprintf("已将步骤 %d 移动到位置 %d。", from, to) },
+		planMoveUsage:         "用法: /plan move <from> <to>",
+		planCommandUsageError: "/plan 命令需要一个子命令: show, run, clear, skip, move",
+		planBusyCancelFirst:   "当前任务执行中；如需调整计划，请先 /cancel 或等待本轮结束。",
+		planRunPrompt:         "按计划执行",
 		usageSummary: func(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal int) string {
 			return fmt.Sprintf(
 				"Token 用量: 本轮 输入 %d / 输出 %d / 总计 %d; 会话累计 输入 %d / 输出 %d / 总计 %d",
@@ -200,6 +245,13 @@ var catalogs = map[string]catalog{
 		helpLines: []string{
 			"/help  Show help",
 			"/clear Clear current session history",
+			"/status Show current running status",
+			"/cancel Cancel the current running task",
+			"/plan show         Show the current plan",
+			"/plan run          Continue the current plan",
+			"/plan clear        Clear the current plan",
+			"/plan skip         Skip the next plan step",
+			"/plan move a b     Reorder plan steps",
 			"/skill list         List available skills",
 			"/skill show         Show active skills",
 			"/skill use <name>   Activate a skill",
@@ -292,6 +344,26 @@ var catalogs = map[string]catalog{
 		choiceInputRetry:             "Invalid choice. Enter the number, ID, or label again.",
 		choiceSelected:               func(label string) string { return "Selected: " + label },
 		choiceRequiredNonInteractive: "this action requires a user choice; rerun in interactive mode",
+		taskControlHint:              "Task is running. Enter /status for progress, /cancel to stop it, or type follow-up constraints for the next turn.",
+		taskBusyUseCommands:          "A task is still running. Use /status, /cancel, or type follow-up constraints.",
+		taskCancellationRequested:    "Cancelling the current task...",
+		taskCancelled:                "The current task was cancelled.",
+		taskInputQueued:              "Queued your follow-up input for the next turn.",
+		taskContinuingQueuedInput:    "Continuing with the queued follow-up input...",
+		noActiveTask:                 "No task is currently running.",
+		statusHeader:                 "Current status",
+		statusCurrentTool:            func(name string) string { return "Current tool: " + name },
+		statusCurrentStep: func(index, total int, title string) string {
+			return fmt.Sprintf("Current step: %d/%d %s", index, total, title)
+		},
+		noPendingPlan:         "There is no pending plan.",
+		planCleared:           "Cleared the current plan.",
+		planSkipped:           func(title string) string { return "Skipped the next step: " + title },
+		planMoved:             func(from, to int) string { return fmt.Sprintf("Moved step %d to position %d.", from, to) },
+		planMoveUsage:         "usage: /plan move <from> <to>",
+		planCommandUsageError: "/plan command requires a subcommand: show, run, clear, skip, move",
+		planBusyCancelFirst:   "A task is still running. Cancel it or wait for it to finish before changing the plan.",
+		planRunPrompt:         "execute the plan",
 		usageSummary: func(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal int) string {
 			return fmt.Sprintf(
 				"Token usage: turn in %d / out %d / total %d; session in %d / out %d / total %d",
@@ -551,6 +623,78 @@ func (m Messages) ChoiceSelected(label string) string {
 
 func (m Messages) ChoiceRequiredNonInteractive() string {
 	return m.catalog().choiceRequiredNonInteractive
+}
+
+func (m Messages) TaskControlHint() string {
+	return m.catalog().taskControlHint
+}
+
+func (m Messages) TaskBusyUseCommands() string {
+	return m.catalog().taskBusyUseCommands
+}
+
+func (m Messages) TaskCancellationRequested() string {
+	return m.catalog().taskCancellationRequested
+}
+
+func (m Messages) TaskCancelled() string {
+	return m.catalog().taskCancelled
+}
+
+func (m Messages) TaskInputQueued() string {
+	return m.catalog().taskInputQueued
+}
+
+func (m Messages) TaskContinuingQueuedInput() string {
+	return m.catalog().taskContinuingQueuedInput
+}
+
+func (m Messages) NoActiveTask() string {
+	return m.catalog().noActiveTask
+}
+
+func (m Messages) StatusHeader() string {
+	return m.catalog().statusHeader
+}
+
+func (m Messages) StatusCurrentTool(name string) string {
+	return m.catalog().statusCurrentTool(name)
+}
+
+func (m Messages) StatusCurrentStep(index, total int, title string) string {
+	return m.catalog().statusCurrentStep(index, total, title)
+}
+
+func (m Messages) NoPendingPlan() string {
+	return m.catalog().noPendingPlan
+}
+
+func (m Messages) PlanCleared() string {
+	return m.catalog().planCleared
+}
+
+func (m Messages) PlanSkipped(title string) string {
+	return m.catalog().planSkipped(title)
+}
+
+func (m Messages) PlanMoved(from, to int) string {
+	return m.catalog().planMoved(from, to)
+}
+
+func (m Messages) PlanMoveUsage() string {
+	return m.catalog().planMoveUsage
+}
+
+func (m Messages) PlanCommandUsageError() string {
+	return m.catalog().planCommandUsageError
+}
+
+func (m Messages) PlanBusyCancelFirst() string {
+	return m.catalog().planBusyCancelFirst
+}
+
+func (m Messages) PlanRunPrompt() string {
+	return m.catalog().planRunPrompt
 }
 
 func (m Messages) UsageSummary(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal int) string {

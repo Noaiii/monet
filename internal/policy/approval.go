@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,8 +22,12 @@ type Request struct {
 	Args     json.RawMessage
 }
 
+type lineReader interface {
+	ReadLine(prompt string, out io.Writer) (string, error)
+}
+
 type CLIApprover struct {
-	reader        *bufio.Reader
+	input         lineReader
 	out           io.Writer
 	autoApprove   bool
 	interactive   bool
@@ -32,9 +35,9 @@ type CLIApprover struct {
 	messages      i18n.Messages
 }
 
-func NewCLIApprover(reader *bufio.Reader, out io.Writer, interactive bool, autoApprove bool, messages i18n.Messages) *CLIApprover {
+func NewCLIApprover(input lineReader, out io.Writer, interactive bool, autoApprove bool, messages i18n.Messages) *CLIApprover {
 	return &CLIApprover{
-		reader:        reader,
+		input:         input,
 		out:           out,
 		autoApprove:   autoApprove,
 		interactive:   interactive,
@@ -61,7 +64,7 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 	if a.rememberByKey[rememberKey] {
 		return nil
 	}
-	if !a.interactive || a.reader == nil {
+	if !a.interactive || a.input == nil {
 		return errors.New(a.messages.ApprovalRequiredNonInteractive(req.ToolName, assessment.Level))
 	}
 
@@ -74,9 +77,7 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 		if strings.TrimSpace(assessment.Summary) != "" {
 			fmt.Fprintln(a.out, a.messages.ApprovalSummary(assessment.Summary))
 		}
-		fmt.Fprint(a.out, a.messages.ApproveOptions())
-
-		line, err := a.reader.ReadString('\n')
+		line, err := a.input.ReadLine(a.messages.ApproveOptions(), a.out)
 		if err != nil && err != io.EOF {
 			return fmt.Errorf("read approval input: %w", err)
 		}

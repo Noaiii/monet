@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDetectPlanIntent(t *testing.T) {
 	tests := []struct {
@@ -61,4 +64,36 @@ func TestParseExecutionPlan(t *testing.T) {
 	if plan.Steps[0].Title != "检查仓库" || plan.Steps[2].Status != planStatusPending {
 		t.Fatalf("unexpected parsed plan: %+v", plan)
 	}
+}
+
+func TestRenderExecutionPlan(t *testing.T) {
+	plan := &ExecutionPlan{
+		Steps: []ExecutionPlanStep{
+			{Title: "检查仓库", Status: planStatusCompleted},
+			{Title: "修改代码", Status: planStatusInProgress},
+			{Title: "运行测试", Status: planStatusPending},
+			{Title: "补充文档", Status: planStatusSkipped},
+		},
+	}
+
+	got := RenderExecutionPlan(plan)
+	for _, want := range []string{
+		"1. [x] 检查仓库",
+		"2. [>] 修改代码",
+		"3. [ ] 运行测试",
+		"4. [-] 补充文档",
+	} {
+		if !containsLine(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+}
+
+func containsLine(all, want string) bool {
+	for _, line := range strings.Split(all, "\n") {
+		if line == want {
+			return true
+		}
+	}
+	return false
 }

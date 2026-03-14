@@ -19,7 +19,7 @@ func TestChoicePrompterAcceptsNumberSelection(t *testing.T) {
 
 	input := bytes.NewBufferString("2\n")
 	var output bytes.Buffer
-	prompter := NewChoicePrompter(bufio.NewReader(input), &output, true, messages, Theme{})
+	prompter := NewChoicePrompter(NewBufferedLineInput(bufio.NewReader(input)), &output, true, messages, Theme{})
 
 	selected, err := prompter.PromptChoice(context.Background(), "请选择方案", []tools.ChoiceOption{
 		{ID: "minimal_fix", Label: "最小修复"},

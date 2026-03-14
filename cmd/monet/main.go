@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,7 +96,8 @@ func run() error {
 	}
 
 	client := openai.NewClient(*baseURL, *apiKey, *model, time.Duration(*reqTimeout)*time.Second)
-	choicePrompter := console.NewChoicePrompter(stdinReader, os.Stdout, stdinIsTerminal, messages, theme)
+	sharedInput := console.NewSharedLineInput(stdinReader, os.Stdin, stdinIsTerminal)
+	choicePrompter := console.NewChoicePrompter(sharedInput, os.Stdout, stdinIsTerminal, messages, theme)
 	agentTools := tools.Default(tools.Options{
 		RootDir:        workspaceRoot,
 		SkillsDir:      skillRoot,
@@ -103,12 +105,15 @@ func run() error {
 		ChoicePrompter: choicePrompter,
 	})
 	var reporter *console.EventReporter
+	var tracker *console.TaskTracker
 	if invocation.Mode == modeInteractive && stdinIsTerminal {
 		reporter = console.NewEventReporter(os.Stdout, messages, theme)
 		reporter.SetAnimator(console.NewStatusAnimator(os.Stdout, theme))
+		tracker = console.NewTaskTracker()
 	}
 	eventSink := agent.NewMultiEventSink(
 		logger,
+		tracker,
 		reporter,
 	)
 	runner := agent.New(agent.Config{
@@ -121,7 +126,7 @@ func run() error {
 		Tools:                     agentTools,
 		EventSink:                 eventSink,
 		ApproverFactory: func() policy.Approver {
-			return policy.NewCLIApprover(stdinReader, os.Stdout, stdinIsTerminal, *autoApprove, messages)
+			return policy.NewCLIApprover(sharedInput, os.Stdout, stdinIsTerminal, *autoApprove, messages)
 		},
 	})
 	skillStore := skills.NewStore(skillRoot)
@@ -139,7 +144,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, theme, reporter, stdinReader, os.Stdin, stdinIsTerminal, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, theme, reporter, tracker, sharedInput, stdinIsTerminal, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := initialSession
 		if session == nil {
@@ -212,9 +217,180 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reporter *console.EventReporter, reader *bufio.Reader, inputFile *os.File, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
-	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages)
-	lineInput := console.NewLineInput(reader, inputFile, stdinIsTerminal)
+type interactiveTaskResult struct {
+	result string
+	err    error
+}
+
+type interactiveTask struct {
+	cancel      context.CancelFunc
+	done        chan interactiveTaskResult
+	stopWaiting func()
+}
+
+type interactiveCommandResult struct {
+	handled bool
+	prompt  string
+}
+
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reporter *console.EventReporter, tracker *console.TaskTracker, input *console.SharedLineInput, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
+	if !stdinIsTerminal {
+		return runInteractiveSync(ctx, runner, skillStore, initialSkills, initialSession, sessionFile, messages, theme, reporter, tracker, input, out, errOut)
+	}
+
+	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages, tracker)
+
+	printInteractiveBanner(out, messages, theme, state.activeSkillNames())
+
+	var (
+		activeTask   *interactiveTask
+		exitOnTask   bool
+		queuedPrompt string
+	)
+
+	for {
+		if activeTask == nil {
+			if ctx.Err() != nil {
+				if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+					return err
+				}
+				return nil
+			}
+
+			line, err := input.ReadLine(theme.Prompt("monet> "), out)
+			if err == io.EOF {
+				if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+					return err
+				}
+				fmt.Fprintln(out)
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read interactive input: %w", err)
+			}
+
+			nextTask, shouldReturn, err := handleIdleInteractiveInput(state, sessionFile, messages, theme, strings.TrimSpace(line), out, errOut)
+			if err != nil {
+				return err
+			}
+			if shouldReturn {
+				return nil
+			}
+			if nextTask != "" {
+				activeTask = startInteractiveTask(ctx, state, nextTask, reporter, out, messages, theme)
+				exitOnTask = false
+				queuedPrompt = ""
+				fmt.Fprintln(out, theme.Muted(messages.TaskControlHint()))
+				fmt.Fprintln(out)
+			}
+			continue
+		}
+
+		select {
+		case <-ctx.Done():
+			activeTask.cancel()
+			result := <-activeTask.done
+			finishInteractiveTask(activeTask, reporter)
+			if result.err != nil && !errors.Is(result.err, context.Canceled) {
+				return result.err
+			}
+			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+				return err
+			}
+			return nil
+		case result := <-activeTask.done:
+			finishInteractiveTask(activeTask, reporter)
+			activeTask = nil
+
+			if result.err != nil {
+				if errors.Is(result.err, context.Canceled) {
+					fmt.Fprintln(out, theme.Warning(messages.TaskCancelled()))
+					fmt.Fprintln(out)
+				} else if reporter == nil {
+					printError(errOut, messages, theme, result.err)
+				}
+			} else {
+				if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+					return err
+				}
+
+				if reporter != nil && reporter.StreamedAssistant() {
+					printUsageSummary(out, messages, theme, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+					fmt.Fprintln(out)
+				} else {
+					printAssistantResult(out, messages, theme, result.result, state.session.LastTurnUsage(), state.session.CumulativeUsage())
+					if !strings.HasSuffix(result.result, "\n") {
+						fmt.Fprintln(out)
+					}
+				}
+			}
+
+			if exitOnTask {
+				if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+					return err
+				}
+				return nil
+			}
+			if followUp := strings.TrimSpace(queuedPrompt); followUp != "" {
+				queuedPrompt = ""
+				fmt.Fprintln(out, theme.Info(messages.TaskContinuingQueuedInput()))
+				fmt.Fprintln(out)
+				activeTask = startInteractiveTask(ctx, state, followUp, reporter, out, messages, theme)
+				fmt.Fprintln(out, theme.Muted(messages.TaskControlHint()))
+				fmt.Fprintln(out)
+			}
+		case <-time.After(75 * time.Millisecond):
+			line, ok, err := input.TryReadLine(theme.Prompt("monet> "), out)
+			if !ok {
+				continue
+			}
+			if err == io.EOF {
+				activeTask.cancel()
+				result := <-activeTask.done
+				finishInteractiveTask(activeTask, reporter)
+				if result.err != nil && !errors.Is(result.err, context.Canceled) {
+					return result.err
+				}
+				if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+					return err
+				}
+				fmt.Fprintln(out)
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read interactive input: %w", err)
+			}
+
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "/") {
+				handled, shouldExit, err := state.handleActiveCommand(line, out, theme, activeTask)
+				if err != nil {
+					printError(errOut, messages, theme, err)
+					continue
+				}
+				if shouldExit {
+					exitOnTask = true
+				}
+				if handled {
+					continue
+				}
+				fmt.Fprintln(out, theme.Warning(messages.TaskBusyUseCommands()))
+				fmt.Fprintln(out)
+				continue
+			}
+
+			queuedPrompt = queueFollowUpInput(queuedPrompt, line)
+			fmt.Fprintln(out, theme.Info(messages.TaskInputQueued()))
+			fmt.Fprintln(out)
+		}
+	}
+}
+
+func runInteractiveSync(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reporter *console.EventReporter, tracker *console.TaskTracker, input *console.SharedLineInput, out io.Writer, errOut io.Writer) error {
+	state := newInteractiveState(runner, skillStore, initialSkills, initialSession, messages, tracker)
 
 	printInteractiveBanner(out, messages, theme, state.activeSkillNames())
 
@@ -223,7 +399,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 			return nil
 		}
 
-		line, err := lineInput.ReadLine(theme.Prompt("monet> "), out)
+		line, err := input.ReadLine(theme.Prompt("monet> "), out)
 		if err == io.EOF {
 			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
@@ -255,19 +431,24 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 				return err
 			}
 			fmt.Fprintln(out, messages.SessionCleared())
+			fmt.Fprintln(out)
 			continue
 		}
 
-		handled, err := state.handleCommand(input, out)
+		command, err := state.handleCommand(input, out, theme)
 		if err != nil {
 			printError(errOut, messages, theme, err)
 			continue
 		}
-		if handled {
+		if command.handled {
 			if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
 				return err
 			}
 			continue
+		}
+		prompt := input
+		if strings.TrimSpace(command.prompt) != "" {
+			prompt = command.prompt
 		}
 
 		var stopWaiting func()
@@ -276,7 +457,7 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 		} else {
 			stopWaiting = startWaitingNotice(out, messages, theme)
 		}
-		result, err := state.session.RunTurn(ctx, input)
+		result, err := state.session.RunTurn(ctx, prompt)
 		if stopWaiting != nil {
 			stopWaiting()
 		}
@@ -309,6 +490,72 @@ func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills
 	}
 }
 
+func handleIdleInteractiveInput(state *interactiveState, sessionFile string, messages i18n.Messages, theme console.Theme, input string, out io.Writer, errOut io.Writer) (string, bool, error) {
+	if input == "" {
+		return "", false, nil
+	}
+
+	switch input {
+	case "/exit", "/quit":
+		if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			return "", false, err
+		}
+		return "", true, nil
+	case "/help":
+		printInteractiveHelp(out, messages)
+		return "", false, nil
+	case "/clear":
+		state.resetSession()
+		if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			return "", false, err
+		}
+		fmt.Fprintln(out, messages.SessionCleared())
+		fmt.Fprintln(out)
+		return "", false, nil
+	}
+
+	command, err := state.handleCommand(input, out, theme)
+	if err != nil {
+		printError(errOut, messages, theme, err)
+		return "", false, nil
+	}
+	if command.handled {
+		if err := sessionstore.Save(sessionFile, sessionstore.StateFromSession(state.session, state.activeSkillSlice())); err != nil {
+			return "", false, err
+		}
+		return "", false, nil
+	}
+
+	prompt := input
+	if strings.TrimSpace(command.prompt) != "" {
+		prompt = command.prompt
+	}
+	return prompt, false, nil
+}
+
+func finishInteractiveTask(task *interactiveTask, reporter *console.EventReporter) {
+	if task == nil {
+		return
+	}
+	if task.stopWaiting != nil {
+		task.stopWaiting()
+	}
+	if reporter != nil {
+		reporter.EndTurn()
+	}
+}
+
+func queueFollowUpInput(existing, next string) string {
+	next = strings.TrimSpace(next)
+	if next == "" {
+		return existing
+	}
+	if strings.TrimSpace(existing) == "" {
+		return next
+	}
+	return existing + "\n" + next
+}
+
 func startWaitingNotice(out io.Writer, messages i18n.Messages, theme console.Theme) func() {
 	done := make(chan struct{})
 	var once sync.Once
@@ -329,6 +576,30 @@ func startWaitingNotice(out io.Writer, messages i18n.Messages, theme console.The
 			close(done)
 		})
 	}
+}
+
+func startInteractiveTask(ctx context.Context, state *interactiveState, prompt string, reporter *console.EventReporter, out io.Writer, messages i18n.Messages, theme console.Theme) *interactiveTask {
+	taskCtx, cancel := context.WithCancel(ctx)
+	task := &interactiveTask{
+		cancel: cancel,
+		done:   make(chan interactiveTaskResult, 1),
+	}
+
+	if reporter != nil {
+		reporter.BeginTurn(nil)
+	} else {
+		task.stopWaiting = startWaitingNotice(out, messages, theme)
+	}
+
+	go func() {
+		result, err := state.session.RunTurn(taskCtx, prompt)
+		task.done <- interactiveTaskResult{
+			result: result,
+			err:    err,
+		}
+	}()
+
+	return task
 }
 
 func printInteractiveBanner(out io.Writer, messages i18n.Messages, theme console.Theme, activeSkills []string) {
@@ -386,9 +657,10 @@ type interactiveState struct {
 	activeSkills    map[string]skills.Skill
 	activeSkillList []string
 	messages        i18n.Messages
+	tracker         *console.TaskTracker
 }
 
-func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, messages i18n.Messages) *interactiveState {
+func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, messages i18n.Messages, tracker *console.TaskTracker) *interactiveState {
 	session := initialSession
 	if session == nil {
 		session = runner.NewSession()
@@ -400,6 +672,7 @@ func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialS
 		skillStore:   skillStore,
 		activeSkills: make(map[string]skills.Skill),
 		messages:     messages,
+		tracker:      tracker,
 	}
 	for _, skill := range initialSkills {
 		state.activateSkill(skill)
@@ -446,26 +719,70 @@ func (s *interactiveState) syncSkillPrompt() {
 	s.session.SetSystemAddition("skills", skills.BuildPrompt(s.activeSkillSlice()))
 }
 
-func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, error) {
-	if !strings.HasPrefix(input, "/skill") {
-		return false, nil
+func (s *interactiveState) handleCommand(input string, out io.Writer, theme console.Theme) (interactiveCommandResult, error) {
+	if !strings.HasPrefix(input, "/") {
+		return interactiveCommandResult{}, nil
 	}
 
 	fields := strings.Fields(input)
+	if len(fields) == 0 {
+		return interactiveCommandResult{handled: true}, nil
+	}
+
+	switch fields[0] {
+	case "/status":
+		printIdleStatus(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	case "/plan":
+		return s.handlePlanCommand(fields, out, theme)
+	case "/skill":
+		return s.handleSkillCommand(fields, out)
+	default:
+		return interactiveCommandResult{}, nil
+	}
+}
+
+func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme console.Theme, task *interactiveTask) (handled bool, shouldExit bool, err error) {
+	switch strings.TrimSpace(input) {
+	case "/status":
+		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker))
+		return true, false, nil
+	case "/cancel":
+		task.cancel()
+		fmt.Fprintln(out, theme.Warning(s.messages.TaskCancellationRequested()))
+		fmt.Fprintln(out)
+		return true, false, nil
+	case "/help":
+		printInteractiveHelp(out, s.messages)
+		return true, false, nil
+	case "/exit", "/quit":
+		task.cancel()
+		fmt.Fprintln(out, theme.Warning(s.messages.TaskCancellationRequested()))
+		fmt.Fprintln(out)
+		return true, true, nil
+	default:
+		if strings.HasPrefix(strings.TrimSpace(input), "/plan") {
+			return true, false, errors.New(s.messages.PlanBusyCancelFirst())
+		}
+		return false, false, nil
+	}
+}
+
+func (s *interactiveState) handleSkillCommand(fields []string, out io.Writer) (interactiveCommandResult, error) {
 	if len(fields) < 2 {
-		return true, errors.New(s.messages.SkillCommandUsageError())
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.SkillCommandUsageError())
 	}
 
 	switch fields[1] {
 	case "list":
 		all, err := s.skillStore.List()
 		if err != nil {
-			return true, err
+			return interactiveCommandResult{handled: true}, err
 		}
 		if len(all) == 0 {
 			fmt.Fprintln(out, s.messages.NoSkillsFound())
 			fmt.Fprintln(out)
-			return true, nil
+			return interactiveCommandResult{handled: true}, nil
 		}
 		for _, skill := range all {
 			line := skill.Name
@@ -475,37 +792,144 @@ func (s *interactiveState) handleCommand(input string, out io.Writer) (bool, err
 			fmt.Fprintln(out, line)
 		}
 		fmt.Fprintln(out)
-		return true, nil
+		return interactiveCommandResult{handled: true}, nil
 	case "show":
 		active := s.activeSkillNames()
 		if len(active) == 0 {
 			fmt.Fprintln(out, s.messages.NoActiveSkills())
 			fmt.Fprintln(out)
-			return true, nil
+			return interactiveCommandResult{handled: true}, nil
 		}
 		fmt.Fprintf(out, "%s\n\n", s.messages.ActiveSkills(active))
-		return true, nil
+		return interactiveCommandResult{handled: true}, nil
 	case "clear":
 		s.clearSkills()
 		s.syncSkillPrompt()
 		fmt.Fprintln(out, s.messages.SkillsCleared())
 		fmt.Fprintln(out)
-		return true, nil
+		return interactiveCommandResult{handled: true}, nil
 	case "use":
 		if len(fields) < 3 {
-			return true, errors.New(s.messages.SkillUseUsage())
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.SkillUseUsage())
 		}
 		skill, err := s.skillStore.Load(fields[2])
 		if err != nil {
-			return true, err
+			return interactiveCommandResult{handled: true}, err
 		}
 		s.activateSkill(skill)
 		s.syncSkillPrompt()
 		fmt.Fprintf(out, "%s\n\n", s.messages.SkillActivated(skill.Name))
-		return true, nil
+		return interactiveCommandResult{handled: true}, nil
 	default:
-		return true, errors.New(s.messages.UnknownSkillSubcommand(fields[1]))
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.UnknownSkillSubcommand(fields[1]))
 	}
+}
+
+func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, theme console.Theme) (interactiveCommandResult, error) {
+	if len(fields) < 2 {
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanCommandUsageError())
+	}
+
+	switch fields[1] {
+	case "show":
+		printPlan(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	case "run":
+		if s.session.PendingPlan() == nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.NoPendingPlan())
+		}
+		return interactiveCommandResult{prompt: s.messages.PlanRunPrompt()}, nil
+	case "clear":
+		s.session.ClearPendingPlan()
+		fmt.Fprintln(out, theme.Info(s.messages.PlanCleared()))
+		fmt.Fprintln(out)
+		return interactiveCommandResult{handled: true}, nil
+	case "skip":
+		step, err := s.session.SkipNextPendingPlanStep()
+		if err != nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.NoPendingPlan())
+		}
+		fmt.Fprintln(out, theme.Info(s.messages.PlanSkipped(step.Title)))
+		printPlan(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	case "move":
+		if len(fields) < 4 {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanMoveUsage())
+		}
+		from, err := parsePlanIndex(fields[2])
+		if err != nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanMoveUsage())
+		}
+		to, err := parsePlanIndex(fields[3])
+		if err != nil {
+			return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanMoveUsage())
+		}
+		if err := s.session.MovePendingPlanStep(from, to); err != nil {
+			return interactiveCommandResult{handled: true}, err
+		}
+		fmt.Fprintln(out, theme.Info(s.messages.PlanMoved(from, to)))
+		printPlan(out, s.messages, theme, s.session.PendingPlan())
+		return interactiveCommandResult{handled: true}, nil
+	default:
+		return interactiveCommandResult{handled: true}, errors.New(s.messages.PlanCommandUsageError())
+	}
+}
+
+func parsePlanIndex(value string) (int, error) {
+	index, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || index <= 0 {
+		return 0, fmt.Errorf("invalid plan index")
+	}
+	return index, nil
+}
+
+func snapshotTracker(tracker *console.TaskTracker) console.TaskSnapshot {
+	if tracker == nil {
+		return console.TaskSnapshot{}
+	}
+	return tracker.Snapshot()
+}
+
+func printPlan(out io.Writer, messages i18n.Messages, theme console.Theme, plan *agent.ExecutionPlan) {
+	if plan == nil || len(plan.Steps) == 0 {
+		fmt.Fprintln(out, theme.Muted(messages.NoPendingPlan()))
+		fmt.Fprintln(out)
+		return
+	}
+
+	fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
+	fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
+	fmt.Fprintln(out)
+}
+
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme console.Theme, plan *agent.ExecutionPlan) {
+	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
+	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
+	if plan != nil && len(plan.Steps) > 0 {
+		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
+		fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
+	}
+	fmt.Fprintln(out)
+}
+
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme console.Theme, snapshot console.TaskSnapshot) {
+	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
+	if !snapshot.Active {
+		fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
+		fmt.Fprintln(out)
+		return
+	}
+	if snapshot.PlanIndex > 0 && snapshot.PlanTotal > 0 && strings.TrimSpace(snapshot.CurrentStep) != "" {
+		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentStep(snapshot.PlanIndex, snapshot.PlanTotal, snapshot.CurrentStep)))
+	}
+	if strings.TrimSpace(snapshot.ToolName) != "" {
+		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentTool(snapshot.ToolName)))
+	}
+	if strings.TrimSpace(snapshot.Plan) != "" {
+		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
+		fmt.Fprintln(out, theme.Muted(snapshot.Plan))
+	}
+	fmt.Fprintln(out)
 }
 
 func resolveSkillsRoot(workspaceRoot, configured string) string {
