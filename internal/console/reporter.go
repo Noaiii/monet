@@ -191,6 +191,12 @@ func (r *EventReporter) renderLocked(event agent.Event) error {
 			if err := r.writeFailureLocked(SummarizeFailure(r.messages, event.ToolName, event.Error, event.Content)); err != nil {
 				return err
 			}
+			// Tool failures are usually intermediate in the LLM -> tool -> LLM loop.
+			// Make that explicit before the spinner resumes so users know the task
+			// did not silently stop.
+			if _, err := fmt.Fprintln(r.out, r.theme.Muted(r.messages.TaskToolFailureContinuing())); err != nil {
+				return err
+			}
 			r.startStatusLocked(r.messages.WaitingForResponse(), resumeAnimationDelay)
 			return nil
 		}

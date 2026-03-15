@@ -59,6 +59,9 @@ func progressLine(messages i18n.Messages, toolName, reason, progress string) str
 	return messages.FailureProgress(progress)
 }
 
+// patchFailureChangedNothing recognizes parse/format failures that happen before
+// apply_patch starts touching workspace files, so the UI can state that no
+// changes were applied.
 func patchFailureChangedNothing(reason string) bool {
 	lower := strings.ToLower(strings.TrimSpace(reason))
 	return strings.Contains(lower, "decode args") ||

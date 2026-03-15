@@ -52,6 +52,9 @@ func TestEventReporterPrintsToolFailures(t *testing.T) {
 	if !bytes.Contains(out.Bytes(), []byte("原因")) || !bytes.Contains(out.Bytes(), []byte("建议")) {
 		t.Fatalf("expected failure detail lines, got %q", out.String())
 	}
+	if !bytes.Contains(out.Bytes(), []byte(messages.TaskToolFailureContinuing())) {
+		t.Fatalf("expected continuation hint, got %q", out.String())
+	}
 }
 
 func TestEventReporterStreamsAssistantResponse(t *testing.T) {

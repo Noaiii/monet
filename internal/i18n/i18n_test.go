@@ -77,4 +77,13 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusPhaseWaitingModel(); got != "当前阶段: 正在等待模型响应" {
 		t.Fatalf("unexpected waiting model phase text: %q", got)
 	}
+	if got := msgs.TaskToolFailureContinuing(); got != "工具执行失败，但当前任务仍在继续。" {
+		t.Fatalf("unexpected tool failure continuing text: %q", got)
+	}
+	if got := msgs.StatusPhaseTool("apply_patch"); got != "当前阶段: 正在执行工具 apply_patch" {
+		t.Fatalf("unexpected tool phase text: %q", got)
+	}
+	if got := msgs.StatusPhasePlanStep(); got != "当前阶段: 正在执行计划步骤" {
+		t.Fatalf("unexpected plan step phase text: %q", got)
+	}
 }

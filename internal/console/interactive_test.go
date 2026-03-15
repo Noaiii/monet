@@ -173,6 +173,33 @@ func TestRunInteractiveStatusShowsWaitingModelPhase(t *testing.T) {
 	}
 }
 
+func TestStatusPhaseLineShowsRunningTool(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	got := statusPhaseLine(messages, TaskSnapshot{
+		Phase:    "tool",
+		ToolName: "apply_patch",
+	})
+	if got != messages.StatusPhaseTool("apply_patch") {
+		t.Fatalf("unexpected tool phase line: %q", got)
+	}
+}
+
+func TestStatusPhaseLineShowsPlanStep(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	got := statusPhaseLine(messages, TaskSnapshot{Phase: "plan_step"})
+	if got != messages.StatusPhasePlanStep() {
+		t.Fatalf("unexpected plan step phase line: %q", got)
+	}
+}
+
 type interactiveStubClient struct {
 	delay          time.Duration
 	responses      []llm.Response

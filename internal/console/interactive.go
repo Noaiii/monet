@@ -878,6 +878,13 @@ func statusPhaseLine(messages i18n.Messages, snapshot TaskSnapshot) string {
 		return messages.StatusPhasePlanning()
 	case "assistant":
 		return messages.StatusPhaseAssistant()
+	case "tool":
+		if strings.TrimSpace(snapshot.ToolName) != "" {
+			return messages.StatusPhaseTool(snapshot.ToolName)
+		}
+		return messages.StatusPhaseRunning()
+	case "plan_step":
+		return messages.StatusPhasePlanStep()
 	case "running":
 		return messages.StatusPhaseRunning()
 	default:

@@ -76,6 +76,7 @@ type catalog struct {
 	taskInputQueued                  string
 	taskContinuingQueuedInput        string
 	taskQueuedInputDroppedAfterError string
+	taskToolFailureContinuing        string
 	noRetryAvailable                 string
 	noContinuableTask                string
 	recoveryHint                     string
@@ -86,6 +87,8 @@ type catalog struct {
 	statusPhasePlanning              string
 	statusPhaseRunning               string
 	statusPhaseAssistant             string
+	statusPhaseTool                  func(string) string
+	statusPhasePlanStep              string
 	statusBranch                     func(string) string
 	statusDetachedHead               string
 	statusWorkspaceClean             string
@@ -226,6 +229,7 @@ var catalogs = map[string]catalog{
 		taskInputQueued:                  "已记录补充输入，本轮结束后继续处理。",
 		taskContinuingQueuedInput:        "继续处理刚才记录的补充输入...",
 		taskQueuedInputDroppedAfterError: "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。",
+		taskToolFailureContinuing:        "工具执行失败，但当前任务仍在继续。",
 		noRetryAvailable:                 "当前没有可重试的请求。",
 		noContinuableTask:                "当前没有可继续的任务或计划。",
 		recoveryHint:                     "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。",
@@ -243,6 +247,8 @@ var catalogs = map[string]catalog{
 		statusPhasePlanning:     "当前阶段: 正在生成或调整计划",
 		statusPhaseRunning:      "当前阶段: 任务进行中",
 		statusPhaseAssistant:    "当前阶段: 正在整理回答",
+		statusPhaseTool:         func(name string) string { return "当前阶段: 正在执行工具 " + name },
+		statusPhasePlanStep:     "当前阶段: 正在执行计划步骤",
 		statusBranch:            func(branch string) string { return "当前分支: " + branch },
 		statusDetachedHead:      "当前处于 detached HEAD。",
 		statusWorkspaceClean:    "工作区状态: 干净",
@@ -395,6 +401,7 @@ var catalogs = map[string]catalog{
 		taskInputQueued:                  "Queued your follow-up input for the next turn.",
 		taskContinuingQueuedInput:        "Continuing with the queued follow-up input...",
 		taskQueuedInputDroppedAfterError: "The turn failed, so the queued follow-up input was not run automatically. Send it again if you still want to continue.",
+		taskToolFailureContinuing:        "The tool failed, but the current task is still continuing.",
 		noRetryAvailable:                 "There is no recent failed task to retry.",
 		noContinuableTask:                "There is no task or plan to continue.",
 		recoveryHint:                     "Use /continue to resume the current plan or recover the last failed/cancelled request. Use /retry to rerun the most recent failed request as-is.",
@@ -412,6 +419,8 @@ var catalogs = map[string]catalog{
 		statusPhasePlanning:     "Current phase: generating or revising the plan",
 		statusPhaseRunning:      "Current phase: task is still running",
 		statusPhaseAssistant:    "Current phase: preparing the assistant response",
+		statusPhaseTool:         func(name string) string { return "Current phase: running tool " + name },
+		statusPhasePlanStep:     "Current phase: running the current plan step",
 		statusBranch:            func(branch string) string { return "Current branch: " + branch },
 		statusDetachedHead:      "Currently on a detached HEAD.",
 		statusWorkspaceClean:    "Workspace status: clean",
@@ -724,6 +733,10 @@ func (m Messages) TaskQueuedInputDroppedAfterError() string {
 	return m.catalog().taskQueuedInputDroppedAfterError
 }
 
+func (m Messages) TaskToolFailureContinuing() string {
+	return m.catalog().taskToolFailureContinuing
+}
+
 func (m Messages) NoRetryAvailable() string {
 	return m.catalog().noRetryAvailable
 }
@@ -762,6 +775,14 @@ func (m Messages) StatusPhaseRunning() string {
 
 func (m Messages) StatusPhaseAssistant() string {
 	return m.catalog().statusPhaseAssistant
+}
+
+func (m Messages) StatusPhaseTool(name string) string {
+	return m.catalog().statusPhaseTool(name)
+}
+
+func (m Messages) StatusPhasePlanStep() string {
+	return m.catalog().statusPhasePlanStep
 }
 
 func (m Messages) StatusBranch(branch string) string {

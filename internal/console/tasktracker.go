@@ -90,9 +90,14 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 		t.snapshot.Phase = "tool"
 		t.snapshot.ToolName = event.ToolName
 		t.snapshot.LastError = ""
-	case "assistant_stream_start", "assistant_stream_delta", "model_response":
+	case "model_response":
 		t.snapshot.Active = true
 		t.snapshot.Phase = "model"
+		t.snapshot.ToolName = ""
+		t.snapshot.LastError = ""
+	case "assistant_stream_start", "assistant_stream_delta":
+		t.snapshot.Active = true
+		t.snapshot.Phase = "assistant"
 		t.snapshot.ToolName = ""
 		t.snapshot.LastError = ""
 	case "turn_error":

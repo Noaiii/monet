@@ -49,3 +49,24 @@ func TestTaskTrackerKeepsLatestPlanSnapshot(t *testing.T) {
 		t.Fatalf("missing plan details: %+v", got)
 	}
 }
+
+func TestTaskTrackerProjectsVisiblePhase(t *testing.T) {
+	tracker := NewTaskTracker()
+
+	events := []agent.Event{
+		{Type: "user_turn"},
+		{Type: "tool_call", ToolName: "apply_patch"},
+		{Type: "assistant_stream_delta", Content: "partial"},
+		{Type: "plan_step_started", Content: "实现交互优化", PlanIndex: 1, PlanTotal: 2},
+	}
+
+	wantPhases := []string{"model", "tool", "assistant", "plan_step"}
+	for index, event := range events {
+		if err := tracker.WriteEvent(event); err != nil {
+			t.Fatalf("write event %d: %v", index, err)
+		}
+		if got := tracker.Snapshot().Phase; got != wantPhases[index] {
+			t.Fatalf("event %d produced phase %q, want %q", index, got, wantPhases[index])
+		}
+	}
+}
