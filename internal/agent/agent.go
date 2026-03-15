@@ -624,6 +624,7 @@ func (a *Agent) systemPrompt() string {
 			"Use tools when necessary. Prefer inspecting files before editing them.\n"+
 			"Use apply_patch for code changes and keep each hunk small with enough context to be unique.\n"+
 			"Only reference paths inside the workspace root. Keep edits minimal and focused.\n"+
+			"If a missing requirement or constraint blocks progress and the user should clarify in free text, use ask_user_input instead of guessing or failing.\n"+
 			"If the task has multiple high-impact options and the user should decide, use ask_user_choice instead of guessing.\n"+
 			"When you have enough information, answer the user directly.",
 		a.rootDir,

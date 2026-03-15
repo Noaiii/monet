@@ -7,6 +7,9 @@ func TestDefaultOmitsRunCommandWhenShellDisabled(t *testing.T) {
 	if hasToolNamed(tools, "run_command") {
 		t.Fatal("run_command should not be registered when shell access is disabled")
 	}
+	if !hasToolNamed(tools, "ask_user_input") {
+		t.Fatal("ask_user_input should always be registered")
+	}
 }
 
 func TestDefaultIncludesRunCommandWhenShellEnabled(t *testing.T) {

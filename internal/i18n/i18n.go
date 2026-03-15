@@ -71,6 +71,11 @@ type catalog struct {
 	choiceInputRetry                 string
 	choiceSelected                   func(string) string
 	choiceRequiredNonInteractive     string
+	userInputHeader                  string
+	userInputPrompt                  string
+	userInputRetry                   string
+	userInputReceived                string
+	userInputRequiredNonInteractive  string
 	taskControlHint                  string
 	taskBusyUseCommands              string
 	taskCancellationRequested        string
@@ -231,6 +236,11 @@ var catalogs = map[string]catalog{
 		choiceInputRetry:                 "无效选择，请重新输入编号、ID 或标签。",
 		choiceSelected:                   func(label string) string { return "已选择: " + label },
 		choiceRequiredNonInteractive:     "当前操作需要用户选择；请在交互模式下运行",
+		userInputHeader:                  "需要你的补充说明",
+		userInputPrompt:                  "请输入补充说明: ",
+		userInputRetry:                   "输入不能为空，请补充后重试。",
+		userInputReceived:                "已收到你的补充说明。",
+		userInputRequiredNonInteractive:  "当前操作需要用户补充说明；请在交互模式下运行",
 		taskControlHint:                  "任务执行中，可输入 /status 查看进度，/pause 暂停，/cancel 取消，或直接输入补充约束排队到下一轮。",
 		taskBusyUseCommands:              "当前任务仍在执行，请使用 /status、/pause、/cancel，或直接输入补充约束。",
 		taskCancellationRequested:        "正在取消当前任务...",
@@ -410,6 +420,11 @@ var catalogs = map[string]catalog{
 		choiceInputRetry:                 "Invalid choice. Enter the number, ID, or label again.",
 		choiceSelected:                   func(label string) string { return "Selected: " + label },
 		choiceRequiredNonInteractive:     "this action requires a user choice; rerun in interactive mode",
+		userInputHeader:                  "Need your input",
+		userInputPrompt:                  "Enter your answer: ",
+		userInputRetry:                   "Please enter a non-empty answer.",
+		userInputReceived:                "Received your input.",
+		userInputRequiredNonInteractive:  "this action requires user input; rerun in interactive mode",
 		taskControlHint:                  "Task is running. Enter /status for progress, /pause to stop for now, /cancel to stop it, or type follow-up constraints for the next turn.",
 		taskBusyUseCommands:              "A task is still running. Use /status, /pause, /cancel, or type follow-up constraints.",
 		taskCancellationRequested:        "Cancelling the current task...",
@@ -731,6 +746,26 @@ func (m Messages) ChoiceSelected(label string) string {
 
 func (m Messages) ChoiceRequiredNonInteractive() string {
 	return m.catalog().choiceRequiredNonInteractive
+}
+
+func (m Messages) UserInputHeader() string {
+	return m.catalog().userInputHeader
+}
+
+func (m Messages) UserInputPrompt() string {
+	return m.catalog().userInputPrompt
+}
+
+func (m Messages) UserInputRetry() string {
+	return m.catalog().userInputRetry
+}
+
+func (m Messages) UserInputReceived() string {
+	return m.catalog().userInputReceived
+}
+
+func (m Messages) UserInputRequiredNonInteractive() string {
+	return m.catalog().userInputRequiredNonInteractive
 }
 
 func (m Messages) TaskControlHint() string {

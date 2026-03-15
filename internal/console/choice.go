@@ -12,7 +12,9 @@ import (
 	"monet/internal/tools"
 )
 
-type ChoicePrompter struct {
+// UserPrompter keeps all tool-driven foreground prompts on the same shared
+// input path so clarifications, choices, and approvals do not compete for stdin.
+type UserPrompter struct {
 	input       LineInput
 	out         io.Writer
 	interactive bool
@@ -22,8 +24,10 @@ type ChoicePrompter struct {
 	afterInput  func()
 }
 
-func NewChoicePrompter(input LineInput, out io.Writer, interactive bool, messages i18n.Messages, theme Theme) *ChoicePrompter {
-	return &ChoicePrompter{
+// NewUserPrompter builds the shared foreground prompt handler used by tool
+// calls that need direct user input during an interactive task.
+func NewUserPrompter(input LineInput, out io.Writer, interactive bool, messages i18n.Messages, theme Theme) *UserPrompter {
+	return &UserPrompter{
 		input:       input,
 		out:         out,
 		interactive: interactive,
@@ -32,7 +36,7 @@ func NewChoicePrompter(input LineInput, out io.Writer, interactive bool, message
 	}
 }
 
-func (p *ChoicePrompter) SetPromptHooks(beforeInput, afterInput func()) {
+func (p *UserPrompter) SetPromptHooks(beforeInput, afterInput func()) {
 	if p == nil {
 		return
 	}
@@ -40,21 +44,15 @@ func (p *ChoicePrompter) SetPromptHooks(beforeInput, afterInput func()) {
 	p.afterInput = afterInput
 }
 
-func (p *ChoicePrompter) PromptChoice(ctx context.Context, prompt string, options []tools.ChoiceOption) (tools.ChoiceOption, error) {
+func (p *UserPrompter) PromptChoice(ctx context.Context, prompt string, options []tools.ChoiceOption) (tools.ChoiceOption, error) {
 	if p == nil {
-		return tools.ChoiceOption{}, fmt.Errorf("this action requires a user choice; rerun in interactive mode")
+		return tools.ChoiceOption{}, errors.New("this action requires a user choice; rerun in interactive mode")
 	}
-	if !p.interactive || p.input == nil {
-		return tools.ChoiceOption{}, errors.New(p.messages.ChoiceRequiredNonInteractive())
+	cleanup, err := p.beginPrompt(p.messages.ChoiceRequiredNonInteractive())
+	if err != nil {
+		return tools.ChoiceOption{}, err
 	}
-	if p.beforeInput != nil {
-		p.beforeInput()
-	}
-	defer func() {
-		if p.afterInput != nil {
-			p.afterInput()
-		}
-	}()
+	defer cleanup()
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -89,6 +87,60 @@ func (p *ChoicePrompter) PromptChoice(ctx context.Context, prompt string, option
 		fmt.Fprintln(p.out, p.theme.Error(p.messages.ChoiceInputRetry()))
 		fmt.Fprintln(p.out)
 	}
+}
+
+func (p *UserPrompter) PromptText(ctx context.Context, request tools.TextPromptRequest) (string, error) {
+	if p == nil {
+		return "", errors.New("this action requires user input; rerun in interactive mode")
+	}
+	cleanup, err := p.beginPrompt(p.messages.UserInputRequiredNonInteractive())
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+
+		fmt.Fprintln(p.out, p.theme.Warning(p.messages.UserInputHeader()))
+		fmt.Fprintln(p.out, request.Prompt)
+		if guidance := strings.TrimSpace(request.Guidance); guidance != "" {
+			fmt.Fprintln(p.out, p.theme.Muted(guidance))
+		}
+		line, err := p.input.ReadLine(p.theme.Prompt(p.messages.UserInputPrompt()), p.out)
+		if err != nil && err != io.EOF {
+			return "", fmt.Errorf("read user input: %w", err)
+		}
+
+		answer := strings.TrimSpace(line)
+		if answer != "" || request.AllowEmpty {
+			fmt.Fprintln(p.out, p.theme.Success(p.messages.UserInputReceived()))
+			fmt.Fprintln(p.out)
+			return answer, nil
+		}
+		if err == io.EOF {
+			return "", errors.New(p.messages.UserInputRequiredNonInteractive())
+		}
+
+		fmt.Fprintln(p.out, p.theme.Error(p.messages.UserInputRetry()))
+		fmt.Fprintln(p.out)
+	}
+}
+
+func (p *UserPrompter) beginPrompt(nonInteractiveMessage string) (func(), error) {
+	if p == nil || !p.interactive || p.input == nil {
+		return nil, errors.New(nonInteractiveMessage)
+	}
+	if p.beforeInput != nil {
+		p.beforeInput()
+	}
+	return func() {
+		if p.afterInput != nil {
+			p.afterInput()
+		}
+	}, nil
 }
 
 func matchChoice(input string, options []tools.ChoiceOption) (tools.ChoiceOption, bool) {

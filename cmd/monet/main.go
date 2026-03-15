@@ -118,12 +118,12 @@ func run() error {
 
 	client := openai.NewClient(settings.BaseURL, settings.APIKey, settings.Model, time.Duration(settings.RequestTimeoutSec)*time.Second)
 	sharedInput := console.NewSharedLineInput(stdinReader, os.Stdin, stdinIsTerminal)
-	choicePrompter := console.NewChoicePrompter(sharedInput, os.Stdout, stdinIsTerminal, messages, theme)
+	userPrompter := console.NewUserPrompter(sharedInput, os.Stdout, stdinIsTerminal, messages, theme)
 	agentTools := tools.Default(tools.Options{
-		RootDir:        workspaceRoot,
-		SkillsDir:      skillRoot,
-		AllowShell:     settings.AllowShell,
-		ChoicePrompter: choicePrompter,
+		RootDir:      workspaceRoot,
+		SkillsDir:    skillRoot,
+		AllowShell:   settings.AllowShell,
+		UserPrompter: userPrompter,
 	})
 	var reporter *console.EventReporter
 	var tracker *console.TaskTracker
@@ -131,7 +131,7 @@ func run() error {
 		reporter = console.NewEventReporter(os.Stdout, messages, theme)
 		reporter.SetAnimator(console.NewStatusAnimator(os.Stdout, theme))
 		tracker = console.NewTaskTracker()
-		choicePrompter.SetPromptHooks(reporter.SuspendStatusLine, reporter.ResumeStatusLine)
+		userPrompter.SetPromptHooks(reporter.SuspendStatusLine, reporter.ResumeStatusLine)
 	}
 	eventSink := agent.NewMultiEventSink(
 		logger,

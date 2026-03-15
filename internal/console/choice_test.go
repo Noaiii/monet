@@ -19,7 +19,7 @@ func TestChoicePrompterAcceptsNumberSelection(t *testing.T) {
 
 	input := bytes.NewBufferString("2\n")
 	var output bytes.Buffer
-	prompter := NewChoicePrompter(NewBufferedLineInput(bufio.NewReader(input)), &output, true, messages, Theme{})
+	prompter := NewUserPrompter(NewBufferedLineInput(bufio.NewReader(input)), &output, true, messages, Theme{})
 
 	selected, err := prompter.PromptChoice(context.Background(), "请选择方案", []tools.ChoiceOption{
 		{ID: "minimal_fix", Label: "最小修复"},
@@ -42,7 +42,7 @@ func TestChoicePrompterRejectsNonInteractiveUse(t *testing.T) {
 		t.Fatalf("new messages: %v", err)
 	}
 
-	prompter := NewChoicePrompter(nil, &bytes.Buffer{}, false, messages, Theme{})
+	prompter := NewUserPrompter(nil, &bytes.Buffer{}, false, messages, Theme{})
 	if _, err := prompter.PromptChoice(context.Background(), "请选择方案", []tools.ChoiceOption{
 		{ID: "a", Label: "A"},
 		{ID: "b", Label: "B"},
@@ -58,7 +58,7 @@ func TestChoicePrompterRunsPromptHooks(t *testing.T) {
 	}
 
 	input := bytes.NewBufferString("1\n")
-	prompter := NewChoicePrompter(NewBufferedLineInput(bufio.NewReader(input)), &bytes.Buffer{}, true, messages, Theme{})
+	prompter := NewUserPrompter(NewBufferedLineInput(bufio.NewReader(input)), &bytes.Buffer{}, true, messages, Theme{})
 
 	var beforeCalls int
 	var afterCalls int
@@ -76,5 +76,54 @@ func TestChoicePrompterRunsPromptHooks(t *testing.T) {
 
 	if beforeCalls != 1 || afterCalls != 1 {
 		t.Fatalf("unexpected hook calls: before=%d after=%d", beforeCalls, afterCalls)
+	}
+}
+
+func TestUserPrompterReadsTextInput(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	input := bytes.NewBufferString("  tank_battle.html  \n")
+	var output bytes.Buffer
+	prompter := NewUserPrompter(NewBufferedLineInput(bufio.NewReader(input)), &output, true, messages, Theme{})
+
+	answer, err := prompter.PromptText(context.Background(), tools.TextPromptRequest{
+		Prompt:   "请给这个文件起一个名字",
+		Guidance: "例如 tank_battle.html",
+	})
+	if err != nil {
+		t.Fatalf("prompt text: %v", err)
+	}
+	if answer != "tank_battle.html" {
+		t.Fatalf("unexpected answer: %q", answer)
+	}
+	if !strings.Contains(output.String(), "已收到你的补充说明") {
+		t.Fatalf("expected confirmation output, got %q", output.String())
+	}
+}
+
+func TestUserPrompterRejectsEmptyTextInput(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	input := bytes.NewBufferString("\n最终答案\n")
+	var output bytes.Buffer
+	prompter := NewUserPrompter(NewBufferedLineInput(bufio.NewReader(input)), &output, true, messages, Theme{})
+
+	answer, err := prompter.PromptText(context.Background(), tools.TextPromptRequest{
+		Prompt: "请补充说明",
+	})
+	if err != nil {
+		t.Fatalf("prompt text: %v", err)
+	}
+	if answer != "最终答案" {
+		t.Fatalf("unexpected answer: %q", answer)
+	}
+	if !strings.Contains(output.String(), "输入不能为空") {
+		t.Fatalf("expected retry output, got %q", output.String())
 	}
 }

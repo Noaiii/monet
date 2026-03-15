@@ -227,6 +227,22 @@ func TestSystemPromptIncludesLanguageInstruction(t *testing.T) {
 	}
 }
 
+func TestSystemPromptMentionsClarificationTooling(t *testing.T) {
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &fakeClient{},
+	})
+
+	got := runner.systemPrompt()
+	if !strings.Contains(got, "ask_user_input") {
+		t.Fatalf("missing ask_user_input guidance: %s", got)
+	}
+	if !strings.Contains(got, "ask_user_choice") {
+		t.Fatalf("missing ask_user_choice guidance: %s", got)
+	}
+}
+
 func TestSessionSnapshotCanBeRestored(t *testing.T) {
 	client := &fakeClient{
 		responses: []llm.Response{

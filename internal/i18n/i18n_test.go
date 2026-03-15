@@ -104,4 +104,10 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusQueuedInput("补充第二轮约束"); got != "排队中的补充输入: 补充第二轮约束" {
 		t.Fatalf("unexpected queued input status text: %q", got)
 	}
+	if got := msgs.UserInputHeader(); got != "需要你的补充说明" {
+		t.Fatalf("unexpected user input header text: %q", got)
+	}
+	if got := msgs.UserInputRetry(); got != "输入不能为空，请补充后重试。" {
+		t.Fatalf("unexpected user input retry text: %q", got)
+	}
 }

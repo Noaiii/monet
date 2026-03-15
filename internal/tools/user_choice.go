@@ -57,10 +57,6 @@ func (t *askUserChoiceTool) Definition() llm.ToolDef {
 }
 
 func (t *askUserChoiceTool) Call(ctx context.Context, args json.RawMessage) (string, error) {
-	if t.prompter == nil {
-		return "", fmt.Errorf("user choice is unavailable; rerun in interactive mode")
-	}
-
 	var input struct {
 		Prompt  string         `json:"prompt"`
 		Options []ChoiceOption `json:"options"`
@@ -81,6 +77,9 @@ func (t *askUserChoiceTool) Call(ctx context.Context, args json.RawMessage) (str
 		if strings.TrimSpace(option.Label) == "" {
 			return "", fmt.Errorf("options[%d].label is required", i)
 		}
+	}
+	if t.prompter == nil {
+		return "", fmt.Errorf("user choice is unavailable; rerun in interactive mode")
 	}
 
 	selected, err := t.prompter.PromptChoice(ctx, input.Prompt, input.Options)

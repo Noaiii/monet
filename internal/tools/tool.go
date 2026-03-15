@@ -26,11 +26,31 @@ type ChoicePrompter interface {
 	PromptChoice(ctx context.Context, prompt string, options []ChoiceOption) (ChoiceOption, error)
 }
 
+// TextPromptRequest describes a single-line clarification that must be
+// answered synchronously before the current tool loop can continue.
+type TextPromptRequest struct {
+	Prompt     string `json:"prompt"`
+	Guidance   string `json:"guidance,omitempty"`
+	AllowEmpty bool   `json:"allow_empty,omitempty"`
+}
+
+// TextPrompter collects a short free-form clarification from the user.
+type TextPrompter interface {
+	PromptText(ctx context.Context, request TextPromptRequest) (string, error)
+}
+
+// UserPrompter groups the interactive prompts that tools can use without
+// depending on console-specific implementation details.
+type UserPrompter interface {
+	ChoicePrompter
+	TextPrompter
+}
+
 type Options struct {
-	RootDir        string
-	SkillsDir      string
-	AllowShell     bool
-	ChoicePrompter ChoicePrompter
+	RootDir      string
+	SkillsDir    string
+	AllowShell   bool
+	UserPrompter UserPrompter
 }
 
 func Default(opts Options) []Tool {
@@ -45,7 +65,8 @@ func Default(opts Options) []Tool {
 		NewGitAddTool(opts.RootDir),
 		NewGitCommitTool(opts.RootDir),
 		NewApplyPatchTool(opts.RootDir),
-		NewAskUserChoiceTool(opts.ChoicePrompter),
+		NewAskUserInputTool(opts.UserPrompter),
+		NewAskUserChoiceTool(opts.UserPrompter),
 	}
 
 	// Keep shell execution opt-in at the capability boundary so the model never
