@@ -57,6 +57,7 @@ type catalog struct {
 	failureReason                    func(string) string
 	failureSuggestion                func(string) string
 	failureProgress                  func(string) string
+	failureNoWorkspaceChanges        string
 	suggestionMalformedToolArguments string
 	suggestionRegeneratePatch        string
 	suggestionNarrowTaskOrContinue   string
@@ -81,6 +82,10 @@ type catalog struct {
 	noActiveTask                     string
 	statusHeader                     string
 	statusUsageSummary               func(int, int, int) string
+	statusPhaseWaitingModel          string
+	statusPhasePlanning              string
+	statusPhaseRunning               string
+	statusPhaseAssistant             string
 	statusBranch                     func(string) string
 	statusDetachedHead               string
 	statusWorkspaceClean             string
@@ -200,6 +205,7 @@ var catalogs = map[string]catalog{
 			}
 			return "已完成部分: " + progress
 		},
+		failureNoWorkspaceChanges:        "未对工作区应用任何修改。",
 		suggestionMalformedToolArguments: "模型返回了格式不合法的工具参数；建议重试，或更换更稳定的模型/Provider。",
 		suggestionRegeneratePatch:        "让模型重新生成严格符合 apply_patch 格式的补丁，再继续执行。",
 		suggestionNarrowTaskOrContinue:   "缩小任务范围，或基于当前结果继续下一轮，而不是一次做太多事。",
@@ -233,9 +239,13 @@ var catalogs = map[string]catalog{
 				sessionTotal,
 			)
 		},
-		statusBranch:         func(branch string) string { return "当前分支: " + branch },
-		statusDetachedHead:   "当前处于 detached HEAD。",
-		statusWorkspaceClean: "工作区状态: 干净",
+		statusPhaseWaitingModel: "当前阶段: 正在等待模型响应",
+		statusPhasePlanning:     "当前阶段: 正在生成或调整计划",
+		statusPhaseRunning:      "当前阶段: 任务进行中",
+		statusPhaseAssistant:    "当前阶段: 正在整理回答",
+		statusBranch:            func(branch string) string { return "当前分支: " + branch },
+		statusDetachedHead:      "当前处于 detached HEAD。",
+		statusWorkspaceClean:    "工作区状态: 干净",
 		statusWorkspaceDirty: func(staged, modified, untracked int) string {
 			return fmt.Sprintf("工作区状态: 已暂存 %d / 已修改 %d / 未跟踪 %d", staged, modified, untracked)
 		},
@@ -364,6 +374,7 @@ var catalogs = map[string]catalog{
 			}
 			return "Completed before failure: " + progress
 		},
+		failureNoWorkspaceChanges:        "No workspace changes were applied.",
 		suggestionMalformedToolArguments: "The model returned malformed tool arguments. Retry the task or switch to a more reliable model/provider.",
 		suggestionRegeneratePatch:        "Ask the model to regenerate a patch that strictly follows the apply_patch format, then continue.",
 		suggestionNarrowTaskOrContinue:   "Narrow the task scope or continue from the current result instead of doing too much in one turn.",
@@ -397,9 +408,13 @@ var catalogs = map[string]catalog{
 				sessionTotal,
 			)
 		},
-		statusBranch:         func(branch string) string { return "Current branch: " + branch },
-		statusDetachedHead:   "Currently on a detached HEAD.",
-		statusWorkspaceClean: "Workspace status: clean",
+		statusPhaseWaitingModel: "Current phase: waiting for the model response",
+		statusPhasePlanning:     "Current phase: generating or revising the plan",
+		statusPhaseRunning:      "Current phase: task is still running",
+		statusPhaseAssistant:    "Current phase: preparing the assistant response",
+		statusBranch:            func(branch string) string { return "Current branch: " + branch },
+		statusDetachedHead:      "Currently on a detached HEAD.",
+		statusWorkspaceClean:    "Workspace status: clean",
 		statusWorkspaceDirty: func(staged, modified, untracked int) string {
 			return fmt.Sprintf("Workspace status: staged %d / modified %d / untracked %d", staged, modified, untracked)
 		},
@@ -633,6 +648,10 @@ func (m Messages) FailureProgress(progress string) string {
 	return m.catalog().failureProgress(progress)
 }
 
+func (m Messages) FailureNoWorkspaceChanges() string {
+	return m.catalog().failureNoWorkspaceChanges
+}
+
 func (m Messages) SuggestionMalformedToolArguments() string {
 	return m.catalog().suggestionMalformedToolArguments
 }
@@ -727,6 +746,22 @@ func (m Messages) StatusHeader() string {
 
 func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) string {
 	return m.catalog().statusUsageSummary(sessionIn, sessionOut, sessionTotal)
+}
+
+func (m Messages) StatusPhaseWaitingModel() string {
+	return m.catalog().statusPhaseWaitingModel
+}
+
+func (m Messages) StatusPhasePlanning() string {
+	return m.catalog().statusPhasePlanning
+}
+
+func (m Messages) StatusPhaseRunning() string {
+	return m.catalog().statusPhaseRunning
+}
+
+func (m Messages) StatusPhaseAssistant() string {
+	return m.catalog().statusPhaseAssistant
 }
 
 func (m Messages) StatusBranch(branch string) string {

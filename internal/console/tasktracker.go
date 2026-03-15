@@ -52,7 +52,7 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 	case "user_turn":
 		t.snapshot = TaskSnapshot{
 			Active: true,
-			Phase:  "running",
+			Phase:  "model",
 		}
 	case "plan_created":
 		t.snapshot.Active = true

@@ -71,4 +71,10 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusWorkspaceDirty(1, 2, 3); got != "工作区状态: 已暂存 1 / 已修改 2 / 未跟踪 3" {
 		t.Fatalf("unexpected status workspace text: %q", got)
 	}
+	if got := msgs.FailureNoWorkspaceChanges(); got != "未对工作区应用任何修改。" {
+		t.Fatalf("unexpected no workspace changes text: %q", got)
+	}
+	if got := msgs.StatusPhaseWaitingModel(); got != "当前阶段: 正在等待模型响应" {
+		t.Fatalf("unexpected waiting model phase text: %q", got)
+	}
 }

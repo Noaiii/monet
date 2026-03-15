@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -92,6 +93,80 @@ func TestRunInteractiveAllowsQueuedInputWhileWaitingForModel(t *testing.T) {
 		if !bytes.Contains([]byte(rendered), []byte(want)) {
 			t.Fatalf("missing %q in output: %q", want, rendered)
 		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+}
+
+func TestRunInteractiveStatusShowsWaitingModelPhase(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &interactiveStubClient{
+		delay: 250 * time.Millisecond,
+		responses: []llm.Response{
+			{Content: "第一轮完成"},
+		},
+		requestStarted: make(chan int, 2),
+	}
+	tracker := NewTaskTracker()
+	runner := agent.New(agent.Config{
+		RootDir:   ".",
+		MaxSteps:  4,
+		Client:    client,
+		EventSink: tracker,
+	})
+
+	source := newScriptedReader()
+	source.Append("先做第一轮\n")
+
+	buffered := bufio.NewReader(source)
+	input := &SharedLineInput{
+		reader:          buffered,
+		lineInput:       NewBufferedLineInput(buffered),
+		file:            openTempTTYLikeFile(t),
+		stdinIsTerminal: true,
+		lease:           make(chan struct{}, 1),
+		ready: func(*os.File) bool {
+			return source.Ready()
+		},
+	}
+	input.lease <- struct{}{}
+
+	go func() {
+		<-client.requestStarted
+		source.Append("/status\n")
+		time.Sleep(350 * time.Millisecond)
+		source.Close()
+	}()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err = RunInteractive(context.Background(), InteractiveOptions{
+		Runner:          runner,
+		SkillStore:      skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		SessionFile:     "",
+		Messages:        messages,
+		Theme:           theme,
+		Tracker:         tracker,
+		Input:           input,
+		StdinIsTerminal: true,
+		Out:             &stdout,
+		ErrOut:          &stderr,
+	})
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	if !strings.Contains(stdout.String(), messages.StatusPhaseWaitingModel()) {
+		t.Fatalf("missing waiting model phase in %q", stdout.String())
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected stderr: %s", stderr.String())

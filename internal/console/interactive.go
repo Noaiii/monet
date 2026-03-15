@@ -854,6 +854,9 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snaps
 		fmt.Fprintln(out)
 		return
 	}
+	if phase := statusPhaseLine(messages, snapshot); phase != "" {
+		fmt.Fprintln(out, theme.Muted(phase))
+	}
 	if snapshot.PlanIndex > 0 && snapshot.PlanTotal > 0 && strings.TrimSpace(snapshot.CurrentStep) != "" {
 		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentStep(snapshot.PlanIndex, snapshot.PlanTotal, snapshot.CurrentStep)))
 	}
@@ -865,6 +868,21 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snaps
 		fmt.Fprintln(out, theme.Muted(snapshot.Plan))
 	}
 	fmt.Fprintln(out)
+}
+
+func statusPhaseLine(messages i18n.Messages, snapshot TaskSnapshot) string {
+	switch snapshot.Phase {
+	case "model":
+		return messages.StatusPhaseWaitingModel()
+	case "planning":
+		return messages.StatusPhasePlanning()
+	case "assistant":
+		return messages.StatusPhaseAssistant()
+	case "running":
+		return messages.StatusPhaseRunning()
+	default:
+		return ""
+	}
 }
 
 func printStatusUsage(out io.Writer, messages i18n.Messages, theme Theme, usage llm.Usage) {

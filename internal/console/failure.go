@@ -26,7 +26,7 @@ func SummarizeFailure(messages i18n.Messages, toolName, reason, progress string)
 		Title:      title,
 		Reason:     messages.FailureReason(reason),
 		Suggestion: messages.FailureSuggestion(suggestionFor(messages, toolName, reason)),
-		Progress:   progressLine(messages, progress),
+		Progress:   progressLine(messages, toolName, reason, progress),
 	}
 }
 
@@ -49,9 +49,25 @@ func suggestionFor(messages i18n.Messages, toolName, reason string) string {
 	}
 }
 
-func progressLine(messages i18n.Messages, progress string) string {
+func progressLine(messages i18n.Messages, toolName, reason, progress string) string {
 	if progress == "" {
+		if toolName == "apply_patch" && patchFailureChangedNothing(reason) {
+			return messages.FailureProgress(messages.FailureNoWorkspaceChanges())
+		}
 		return ""
 	}
 	return messages.FailureProgress(progress)
+}
+
+func patchFailureChangedNothing(reason string) bool {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	return strings.Contains(lower, "decode args") ||
+		strings.Contains(lower, "patch is required") ||
+		strings.Contains(lower, "patch must start with") ||
+		strings.Contains(lower, "patch is empty") ||
+		strings.Contains(lower, "patch does not contain any actions") ||
+		strings.Contains(lower, "missing *** end patch") ||
+		strings.Contains(lower, "unexpected patch line") ||
+		strings.Contains(lower, "invalid hunk line") ||
+		strings.Contains(lower, "empty hunk")
 }
