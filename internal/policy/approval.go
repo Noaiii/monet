@@ -33,6 +33,8 @@ type CLIApprover struct {
 	interactive   bool
 	rememberByKey map[string]bool
 	messages      i18n.Messages
+	beforePrompt  func()
+	afterPrompt   func()
 }
 
 func NewCLIApprover(input lineReader, out io.Writer, interactive bool, autoApprove bool, messages i18n.Messages) *CLIApprover {
@@ -44,6 +46,14 @@ func NewCLIApprover(input lineReader, out io.Writer, interactive bool, autoAppro
 		rememberByKey: make(map[string]bool),
 		messages:      messages,
 	}
+}
+
+func (a *CLIApprover) SetPromptHooks(beforePrompt, afterPrompt func()) {
+	if a == nil {
+		return
+	}
+	a.beforePrompt = beforePrompt
+	a.afterPrompt = afterPrompt
 }
 
 func (a *CLIApprover) Approve(_ context.Context, req Request) error {
@@ -67,6 +77,14 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 	if !a.interactive || a.input == nil {
 		return errors.New(a.messages.ApprovalRequiredNonInteractive(req.ToolName, assessment.Level))
 	}
+	if a.beforePrompt != nil {
+		a.beforePrompt()
+	}
+	defer func() {
+		if a.afterPrompt != nil {
+			a.afterPrompt()
+		}
+	}()
 
 	for {
 		fmt.Fprintln(a.out, a.messages.ApproveTool(req.ToolName))

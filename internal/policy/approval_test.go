@@ -128,6 +128,28 @@ func TestCLIApproverRendersRiskReasonAndSummary(t *testing.T) {
 	}
 }
 
+func TestCLIApproverRunsPromptHooks(t *testing.T) {
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"y"}}, &bytes.Buffer{}, true, false, messages)
+	var beforeCalls int
+	var afterCalls int
+	approver.SetPromptHooks(
+		func() { beforeCalls++ },
+		func() { afterCalls++ },
+	)
+
+	if err := approver.Approve(context.Background(), Request{ToolName: "apply_patch"}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if beforeCalls != 1 || afterCalls != 1 {
+		t.Fatalf("unexpected hook calls: before=%d after=%d", beforeCalls, afterCalls)
+	}
+}
+
 type stubLineReader struct {
 	lines []string
 	index int

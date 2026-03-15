@@ -50,3 +50,31 @@ func TestChoicePrompterRejectsNonInteractiveUse(t *testing.T) {
 		t.Fatal("expected non-interactive error")
 	}
 }
+
+func TestChoicePrompterRunsPromptHooks(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	input := bytes.NewBufferString("1\n")
+	prompter := NewChoicePrompter(NewBufferedLineInput(bufio.NewReader(input)), &bytes.Buffer{}, true, messages, Theme{})
+
+	var beforeCalls int
+	var afterCalls int
+	prompter.SetPromptHooks(
+		func() { beforeCalls++ },
+		func() { afterCalls++ },
+	)
+
+	if _, err := prompter.PromptChoice(context.Background(), "请选择方案", []tools.ChoiceOption{
+		{ID: "a", Label: "A"},
+		{ID: "b", Label: "B"},
+	}); err != nil {
+		t.Fatalf("prompt choice: %v", err)
+	}
+
+	if beforeCalls != 1 || afterCalls != 1 {
+		t.Fatalf("unexpected hook calls: before=%d after=%d", beforeCalls, afterCalls)
+	}
+}

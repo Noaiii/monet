@@ -539,6 +539,19 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 		args = json.RawMessage("{}")
 	}
 
+	if validator, ok := tool.(tools.ArgumentValidator); ok {
+		if err := validator.ValidateArgs(args); err != nil {
+			s.recordEvent(Event{
+				Type:       "tool_result",
+				Turn:       s.turn,
+				ToolName:   call.Name,
+				ToolCallID: call.ID,
+				Error:      err.Error(),
+			})
+			return "ERROR: " + err.Error()
+		}
+	}
+
 	if s.approver != nil {
 		if err := s.approver.Approve(ctx, policy.Request{
 			ToolName: call.Name,

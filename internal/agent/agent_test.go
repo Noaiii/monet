@@ -132,6 +132,50 @@ func TestSessionApprovalDenialPreventsToolExecution(t *testing.T) {
 	}
 }
 
+func TestSessionValidatesToolArgsBeforeApproval(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:        "call-1",
+						Name:      "apply_patch",
+						Arguments: json.RawMessage(`{"patch":`),
+					},
+				},
+			},
+			{Content: "done"},
+		},
+	}
+	tool := &fakeTool{name: "apply_patch", validateErr: fmt.Errorf("decode args: unexpected end of JSON input")}
+	approver := &fakeApprover{}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+		Tools:    []tools.Tool{tool},
+		ApproverFactory: func() policy.Approver {
+			return approver
+		},
+	})
+
+	if _, err := runner.Run(context.Background(), "make a change"); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if approver.calls != 0 {
+		t.Fatalf("expected malformed args to skip approval, got %d approvals", approver.calls)
+	}
+	if tool.called {
+		t.Fatal("tool should not run when argument validation fails")
+	}
+	lastMessages := client.requests[1].Messages
+	if got := lastMessages[len(lastMessages)-1].Content; got != "ERROR: decode args: unexpected end of JSON input" {
+		t.Fatalf("unexpected validation error content: %q", got)
+	}
+}
+
 func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
 	client := &fakeClient{
 		responses: []llm.Response{
@@ -554,8 +598,9 @@ func (a *fakeApprover) Approve(_ context.Context, _ policy.Request) error {
 }
 
 type fakeTool struct {
-	name   string
-	called bool
+	name        string
+	called      bool
+	validateErr error
 }
 
 func (t *fakeTool) Definition() llm.ToolDef {
@@ -568,6 +613,10 @@ func (t *fakeTool) Definition() llm.ToolDef {
 func (t *fakeTool) Call(_ context.Context, _ json.RawMessage) (string, error) {
 	t.called = true
 	return "ok", nil
+}
+
+func (t *fakeTool) ValidateArgs(_ json.RawMessage) error {
+	return t.validateErr
 }
 
 type fakeEventSink struct {

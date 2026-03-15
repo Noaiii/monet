@@ -1,0 +1,177 @@
+package console
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"monet/internal/agent"
+	"monet/internal/i18n"
+	"monet/internal/llm"
+	"monet/internal/skills"
+)
+
+func TestRunInteractiveAllowsQueuedInputWhileWaitingForModel(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &interactiveStubClient{
+		delay: 200 * time.Millisecond,
+		responses: []llm.Response{
+			{Content: "第一轮完成"},
+			{Content: "第二轮完成"},
+		},
+		requestStarted: make(chan int, 4),
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	source := newScriptedReader()
+	source.Append("先做第一轮\n")
+
+	buffered := bufio.NewReader(source)
+	input := &SharedLineInput{
+		reader:          buffered,
+		lineInput:       NewBufferedLineInput(buffered),
+		file:            openTempTTYLikeFile(t),
+		stdinIsTerminal: true,
+		lease:           make(chan struct{}, 1),
+		ready: func(*os.File) bool {
+			return source.Ready()
+		},
+	}
+	input.lease <- struct{}{}
+
+	go func() {
+		<-client.requestStarted
+		source.Append("补充第二轮约束\n")
+		<-client.requestStarted
+		source.Close()
+	}()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err = RunInteractive(context.Background(), InteractiveOptions{
+		Runner:          runner,
+		SkillStore:      skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		SessionFile:     "",
+		Messages:        messages,
+		Theme:           theme,
+		Input:           input,
+		StdinIsTerminal: true,
+		Out:             &stdout,
+		ErrOut:          &stderr,
+	})
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	rendered := stdout.String()
+	for _, want := range []string{
+		"monet> 补充第二轮约束",
+		messages.TaskInputQueued(),
+		messages.TaskContinuingQueuedInput(),
+		"第一轮完成",
+		"第二轮完成",
+	} {
+		if !bytes.Contains([]byte(rendered), []byte(want)) {
+			t.Fatalf("missing %q in output: %q", want, rendered)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+}
+
+type interactiveStubClient struct {
+	delay          time.Duration
+	responses      []llm.Response
+	requestStarted chan int
+	mu             sync.Mutex
+	requests       []llm.Request
+}
+
+func (c *interactiveStubClient) Create(_ context.Context, req llm.Request) (llm.Response, error) {
+	c.mu.Lock()
+	c.requests = append(c.requests, req)
+	requestCount := len(c.requests)
+	c.mu.Unlock()
+
+	if c.requestStarted != nil {
+		c.requestStarted <- requestCount
+	}
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
+	if len(c.responses) == 0 {
+		return llm.Response{}, nil
+	}
+
+	resp := c.responses[0]
+	c.responses = c.responses[1:]
+	return resp, nil
+}
+
+type scriptedReader struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	closed bool
+	cond   *sync.Cond
+}
+
+func newScriptedReader() *scriptedReader {
+	reader := &scriptedReader{}
+	reader.cond = sync.NewCond(&reader.mu)
+	return reader
+}
+
+func (r *scriptedReader) Append(text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.buf.WriteString(text)
+	r.cond.Broadcast()
+}
+
+func (r *scriptedReader) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.closed = true
+	r.cond.Broadcast()
+}
+
+func (r *scriptedReader) Ready() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.buf.Len() > 0
+}
+
+func (r *scriptedReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for r.buf.Len() == 0 && !r.closed {
+		r.cond.Wait()
+	}
+	if r.buf.Len() == 0 && r.closed {
+		return 0, io.EOF
+	}
+	return r.buf.Read(p)
+}

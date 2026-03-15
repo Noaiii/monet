@@ -12,6 +12,10 @@ type Tool interface {
 	Call(ctx context.Context, args json.RawMessage) (string, error)
 }
 
+type ArgumentValidator interface {
+	ValidateArgs(args json.RawMessage) error
+}
+
 type ChoiceOption struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`

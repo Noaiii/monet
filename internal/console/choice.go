@@ -18,6 +18,8 @@ type ChoicePrompter struct {
 	interactive bool
 	messages    i18n.Messages
 	theme       Theme
+	beforeInput func()
+	afterInput  func()
 }
 
 func NewChoicePrompter(input LineInput, out io.Writer, interactive bool, messages i18n.Messages, theme Theme) *ChoicePrompter {
@@ -30,6 +32,14 @@ func NewChoicePrompter(input LineInput, out io.Writer, interactive bool, message
 	}
 }
 
+func (p *ChoicePrompter) SetPromptHooks(beforeInput, afterInput func()) {
+	if p == nil {
+		return
+	}
+	p.beforeInput = beforeInput
+	p.afterInput = afterInput
+}
+
 func (p *ChoicePrompter) PromptChoice(ctx context.Context, prompt string, options []tools.ChoiceOption) (tools.ChoiceOption, error) {
 	if p == nil {
 		return tools.ChoiceOption{}, fmt.Errorf("this action requires a user choice; rerun in interactive mode")
@@ -37,6 +47,14 @@ func (p *ChoicePrompter) PromptChoice(ctx context.Context, prompt string, option
 	if !p.interactive || p.input == nil {
 		return tools.ChoiceOption{}, errors.New(p.messages.ChoiceRequiredNonInteractive())
 	}
+	if p.beforeInput != nil {
+		p.beforeInput()
+	}
+	defer func() {
+		if p.afterInput != nil {
+			p.afterInput()
+		}
+	}()
 
 	for {
 		if err := ctx.Err(); err != nil {

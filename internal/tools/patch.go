@@ -59,14 +59,9 @@ func (t *applyPatchTool) Definition() llm.ToolDef {
 }
 
 func (t *applyPatchTool) Call(_ context.Context, args json.RawMessage) (string, error) {
-	var input struct {
-		Patch string `json:"patch"`
-	}
-	if err := json.Unmarshal(args, &input); err != nil {
-		return "", fmt.Errorf("decode args: %w", err)
-	}
-	if strings.TrimSpace(input.Patch) == "" {
-		return "", fmt.Errorf("patch is required")
+	input, err := decodeApplyPatchArgs(args)
+	if err != nil {
+		return "", err
 	}
 
 	doc, err := parsePatch(input.Patch)
@@ -84,6 +79,26 @@ func (t *applyPatchTool) Call(_ context.Context, args json.RawMessage) (string, 
 	}
 
 	return strings.Join(summaries, "\n"), nil
+}
+
+func (t *applyPatchTool) ValidateArgs(args json.RawMessage) error {
+	_, err := decodeApplyPatchArgs(args)
+	return err
+}
+
+func decodeApplyPatchArgs(args json.RawMessage) (struct {
+	Patch string `json:"patch"`
+}, error) {
+	var input struct {
+		Patch string `json:"patch"`
+	}
+	if err := json.Unmarshal(args, &input); err != nil {
+		return input, fmt.Errorf("decode args: %w", err)
+	}
+	if strings.TrimSpace(input.Patch) == "" {
+		return input, fmt.Errorf("patch is required")
+	}
+	return input, nil
 }
 
 func (t *applyPatchTool) applyAction(action patchAction) (string, error) {

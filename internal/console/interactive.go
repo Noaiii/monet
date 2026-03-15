@@ -200,26 +200,32 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 			if line == "" {
 				continue
 			}
+			suspendReporterForInputEcho(opts.Reporter)
+			echoInteractiveInput(opts.Out, opts.Theme, line)
 			if strings.HasPrefix(line, "/") {
 				handled, shouldExit, err := state.handleActiveCommand(line, opts.Out, opts.Theme, activeTask)
 				if err != nil {
 					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
+					resumeReporterAfterInput(opts.Reporter, true)
 					continue
 				}
 				if shouldExit {
 					exitOnTask = true
 				}
 				if handled {
+					resumeReporterAfterInput(opts.Reporter, !shouldExit)
 					continue
 				}
 				fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskBusyUseCommands()))
 				fmt.Fprintln(opts.Out)
+				resumeReporterAfterInput(opts.Reporter, true)
 				continue
 			}
 
 			queuedPrompt = queueFollowUpInput(queuedPrompt, line)
 			fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskInputQueued()))
 			fmt.Fprintln(opts.Out)
+			resumeReporterAfterInput(opts.Reporter, true)
 		}
 	}
 }
@@ -398,11 +404,29 @@ func queueFollowUpInput(existing, next string) string {
 	return existing + "\n" + next
 }
 
+func echoInteractiveInput(out io.Writer, theme Theme, line string) {
+	fmt.Fprintf(out, "%s%s\n", theme.Prompt("monet> "), strings.TrimSpace(line))
+}
+
 func printRecoveryHint(out io.Writer, messages i18n.Messages, theme Theme, state *interactiveState) {
 	if state == nil || !state.canContinue() {
 		return
 	}
 	fmt.Fprintln(out, theme.Info(messages.RecoveryHint()))
+}
+
+func suspendReporterForInputEcho(reporter *EventReporter) {
+	if reporter == nil {
+		return
+	}
+	reporter.SuspendStatusLine()
+}
+
+func resumeReporterAfterInput(reporter *EventReporter, taskStillRunning bool) {
+	if reporter == nil || !taskStillRunning {
+		return
+	}
+	reporter.ResumeStatusLine()
 }
 
 func startWaitingNotice(out io.Writer, messages i18n.Messages, theme Theme) func() {

@@ -131,6 +131,7 @@ func run() error {
 		reporter = console.NewEventReporter(os.Stdout, messages, theme)
 		reporter.SetAnimator(console.NewStatusAnimator(os.Stdout, theme))
 		tracker = console.NewTaskTracker()
+		choicePrompter.SetPromptHooks(reporter.SuspendStatusLine, reporter.ResumeStatusLine)
 	}
 	eventSink := agent.NewMultiEventSink(
 		logger,
@@ -147,7 +148,11 @@ func run() error {
 		Tools:                     agentTools,
 		EventSink:                 eventSink,
 		ApproverFactory: func() policy.Approver {
-			return policy.NewCLIApprover(sharedInput, os.Stdout, stdinIsTerminal, settings.AutoApprove, messages)
+			approver := policy.NewCLIApprover(sharedInput, os.Stdout, stdinIsTerminal, settings.AutoApprove, messages)
+			if reporter != nil {
+				approver.SetPromptHooks(reporter.SuspendStatusLine, reporter.ResumeStatusLine)
+			}
+			return approver
 		},
 	})
 	skillStore := skills.NewStore(skillRoot)
