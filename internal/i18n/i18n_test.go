@@ -41,6 +41,12 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.ApprovalWarningProtectedBranch("main"); got != "警告: 当前提交将直接落在分支 main。" {
 		t.Fatalf("unexpected protected branch warning: %q", got)
 	}
+	if got := msgs.ApprovalCommitIncludes("a.go, b.go"); got != "本次提交将包含已暂存路径: a.go, b.go" {
+		t.Fatalf("unexpected commit includes text: %q", got)
+	}
+	if got := msgs.ApprovalCommitExcludes(2, 1); got != "工作区另有未暂存 2 / 未跟踪 1，本次提交不会包含它们。" {
+		t.Fatalf("unexpected commit excludes text: %q", got)
+	}
 	if got := msgs.ApprovalWarningDetachedHead(); got != "警告: 当前处于 detached HEAD，建议先切到目标分支再提交。" {
 		t.Fatalf("unexpected detached head warning: %q", got)
 	}

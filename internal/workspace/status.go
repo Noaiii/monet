@@ -12,12 +12,15 @@ import (
 const gitStatusTimeout = 2 * time.Second
 
 type GitStatus struct {
-	Available bool
-	Branch    string
-	Detached  bool
-	Staged    int
-	Modified  int
-	Untracked int
+	Available      bool
+	Branch         string
+	Detached       bool
+	Staged         int
+	Modified       int
+	Untracked      int
+	StagedPaths    []string
+	ModifiedPaths  []string
+	UntrackedPaths []string
 }
 
 func (s GitStatus) Dirty() bool {
@@ -111,9 +114,11 @@ func parseFileStatusLine(snapshot *GitStatus, line string) {
 	}
 
 	status := line[:2]
+	path := parseGitStatusPath(line)
 	switch status {
 	case "??":
 		snapshot.Untracked++
+		snapshot.UntrackedPaths = appendUniquePath(snapshot.UntrackedPaths, path)
 		return
 	case "!!":
 		return
@@ -121,8 +126,30 @@ func parseFileStatusLine(snapshot *GitStatus, line string) {
 
 	if status[0] != ' ' {
 		snapshot.Staged++
+		snapshot.StagedPaths = appendUniquePath(snapshot.StagedPaths, path)
 	}
 	if status[1] != ' ' {
 		snapshot.Modified++
+		snapshot.ModifiedPaths = appendUniquePath(snapshot.ModifiedPaths, path)
 	}
+}
+
+func parseGitStatusPath(line string) string {
+	if len(line) <= 3 {
+		return ""
+	}
+	return strings.TrimSpace(line[3:])
+}
+
+func appendUniquePath(paths []string, path string) []string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return paths
+	}
+	for _, existing := range paths {
+		if existing == path {
+			return paths
+		}
+	}
+	return append(paths, path)
 }

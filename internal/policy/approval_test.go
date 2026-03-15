@@ -160,6 +160,45 @@ func TestCLIApproverGitCommitShowsPrimaryBranchWarning(t *testing.T) {
 	}
 }
 
+func TestCLIApproverGitCommitShowsIncludedAndExcludedChanges(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	root := initGitRepoWithCommit(t)
+	if err := os.WriteFile(filepath.Join(root, "staged.txt"), []byte("staged\n"), 0o644); err != nil {
+		t.Fatalf("write staged file: %v", err)
+	}
+	runGit(t, root, "add", "staged.txt")
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("updated\n"), 0o644); err != nil {
+		t.Fatalf("write tracked file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+		t.Fatalf("write extra file: %v", err)
+	}
+
+	var output bytes.Buffer
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"y"}}, &output, true, false, messages)
+	if err := approver.Approve(context.Background(), Request{
+		ToolName: "git_commit",
+		Args:     []byte(`{"message":"test commit"}`),
+		RootDir:  root,
+	}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	rendered := output.String()
+	for _, want := range []string{
+		messages.ApprovalCommitIncludes("staged.txt"),
+		messages.ApprovalCommitExcludes(1, 1),
+	} {
+		if !bytes.Contains([]byte(rendered), []byte(want)) {
+			t.Fatalf("missing %q in %q", want, rendered)
+		}
+	}
+}
+
 func TestCLIApproverGitCommitShowsDetachedHeadWarning(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {

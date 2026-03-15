@@ -1,6 +1,9 @@
 package workspace
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseGitStatusCountsBranchAndChanges(t *testing.T) {
 	snapshot := parseGitStatus("## main...origin/main [ahead 1]\nM  staged.go\n M modified.go\nMM mixed.go\n?? new.txt\n")
@@ -19,6 +22,15 @@ func TestParseGitStatusCountsBranchAndChanges(t *testing.T) {
 	}
 	if snapshot.Untracked != 1 {
 		t.Fatalf("unexpected untracked count: %d", snapshot.Untracked)
+	}
+	if got := strings.Join(snapshot.StagedPaths, ","); got != "staged.go,mixed.go" {
+		t.Fatalf("unexpected staged paths: %q", got)
+	}
+	if got := strings.Join(snapshot.ModifiedPaths, ","); got != "modified.go,mixed.go" {
+		t.Fatalf("unexpected modified paths: %q", got)
+	}
+	if got := strings.Join(snapshot.UntrackedPaths, ","); got != "new.txt" {
+		t.Fatalf("unexpected untracked paths: %q", got)
 	}
 }
 

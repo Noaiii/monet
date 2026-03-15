@@ -36,6 +36,9 @@ type catalog struct {
 	approvalPatchPreview             func(string) string
 	approvalPaths                    func(string) string
 	approvalCommitMessage            func(string) string
+	approvalCommitIncludes           func(string) string
+	approvalCommitExcludes           func(int, int) string
+	approvalCommitNoStagedChanges    string
 	approvalNoArguments              string
 	approvalWarningProtectedBranch   func(string) string
 	approvalWarningDetachedHead      string
@@ -174,8 +177,13 @@ var catalogs = map[string]catalog{
 		approvalPatchPreview: func(preview string) string {
 			return "补丁预览:\n" + preview
 		},
-		approvalPaths:                  func(paths string) string { return "路径: " + paths },
-		approvalCommitMessage:          func(message string) string { return "提交信息: " + message },
+		approvalPaths:          func(paths string) string { return "路径: " + paths },
+		approvalCommitMessage:  func(message string) string { return "提交信息: " + message },
+		approvalCommitIncludes: func(paths string) string { return "本次提交将包含已暂存路径: " + paths },
+		approvalCommitExcludes: func(modified, untracked int) string {
+			return fmt.Sprintf("工作区另有未暂存 %d / 未跟踪 %d，本次提交不会包含它们。", modified, untracked)
+		},
+		approvalCommitNoStagedChanges:  "当前没有已暂存改动，这次提交很可能失败。",
 		approvalNoArguments:            "无参数。",
 		approvalWarningProtectedBranch: func(branch string) string { return "警告: 当前提交将直接落在分支 " + branch + "。" },
 		approvalWarningDetachedHead:    "警告: 当前处于 detached HEAD，建议先切到目标分支再提交。",
@@ -356,8 +364,13 @@ var catalogs = map[string]catalog{
 		approvalPatchPreview: func(preview string) string {
 			return "Patch preview:\n" + preview
 		},
-		approvalPaths:                  func(paths string) string { return "Paths: " + paths },
-		approvalCommitMessage:          func(message string) string { return "Commit message: " + message },
+		approvalPaths:          func(paths string) string { return "Paths: " + paths },
+		approvalCommitMessage:  func(message string) string { return "Commit message: " + message },
+		approvalCommitIncludes: func(paths string) string { return "This commit will include staged paths: " + paths },
+		approvalCommitExcludes: func(modified, untracked int) string {
+			return fmt.Sprintf("There are also %d unstaged and %d untracked changes that will not be included in this commit.", modified, untracked)
+		},
+		approvalCommitNoStagedChanges:  "There are no staged changes right now, so this commit will likely fail.",
 		approvalNoArguments:            "No arguments.",
 		approvalWarningProtectedBranch: func(branch string) string { return "Warning: this commit will land directly on branch " + branch + "." },
 		approvalWarningDetachedHead:    "Warning: you are on a detached HEAD; switch to the target branch before committing if needed.",
@@ -606,6 +619,18 @@ func (m Messages) ApprovalPaths(paths string) string {
 
 func (m Messages) ApprovalCommitMessage(message string) string {
 	return m.catalog().approvalCommitMessage(message)
+}
+
+func (m Messages) ApprovalCommitIncludes(paths string) string {
+	return m.catalog().approvalCommitIncludes(paths)
+}
+
+func (m Messages) ApprovalCommitExcludes(modified, untracked int) string {
+	return m.catalog().approvalCommitExcludes(modified, untracked)
+}
+
+func (m Messages) ApprovalCommitNoStagedChanges() string {
+	return m.catalog().approvalCommitNoStagedChanges
 }
 
 func (m Messages) ApprovalNoArguments() string {

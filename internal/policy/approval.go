@@ -155,6 +155,14 @@ func decorateApprovalAssessment(messages i18n.Messages, assessment Assessment, r
 			lines = append(lines, messages.ApprovalWarningProtectedBranch(branch))
 		}
 	}
+	if len(snapshot.StagedPaths) == 0 {
+		lines = append(lines, messages.ApprovalCommitNoStagedChanges())
+	} else {
+		lines = append(lines, messages.ApprovalCommitIncludes(previewPaths(snapshot.StagedPaths, 5)))
+	}
+	if snapshot.Modified > 0 || snapshot.Untracked > 0 {
+		lines = append(lines, messages.ApprovalCommitExcludes(snapshot.Modified, snapshot.Untracked))
+	}
 	assessment.Summary = joinNonEmptyLines(lines...)
 	return assessment
 }
@@ -176,4 +184,14 @@ func joinNonEmptyLines(lines ...string) string {
 		}
 	}
 	return strings.Join(filtered, "\n")
+}
+
+func previewPaths(paths []string, limit int) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	if limit <= 0 || len(paths) <= limit {
+		return strings.Join(paths, ", ")
+	}
+	return strings.Join(paths[:limit], ", ") + ", ..."
 }
