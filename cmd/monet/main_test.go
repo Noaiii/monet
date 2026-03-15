@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -472,6 +473,73 @@ func TestRunInteractiveStatusShowsSessionUsage(t *testing.T) {
 	}
 }
 
+func TestRunInteractiveStatusShowsGitWorkspaceSummary(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	root := t.TempDir()
+	runGitCommand(t, root, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatalf("write tracked file: %v", err)
+	}
+	runGitCommand(t, root, "add", "tracked.txt")
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatalf("update tracked file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "new.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write untracked file: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  root,
+		MaxSteps: 4,
+		Client:   &stubClient{},
+	})
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"/status",
+		"/exit",
+	))
+
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		nil,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	rendered := stdout.String()
+	for _, want := range []string{
+		"当前分支: main",
+		"工作区状态: 已暂存 1 / 已修改 1 / 未跟踪 1",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in %q", want, rendered)
+		}
+	}
+}
+
 func TestRunInteractiveRetryReplaysLastFailedPrompt(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
@@ -691,5 +759,16 @@ func mustWriteSkillFile(t *testing.T, root, name, content string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
 		t.Fatalf("write skill file: %v", err)
+	}
+}
+
+func runGitCommand(t *testing.T, dir string, args ...string) {
+	t.Helper()
+
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, string(output))
 	}
 }

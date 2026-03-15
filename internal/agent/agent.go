@@ -71,6 +71,13 @@ func (a *Agent) Run(ctx context.Context, prompt string) (string, error) {
 	return a.NewSession().RunTurn(ctx, prompt)
 }
 
+func (a *Agent) RootDir() string {
+	if a == nil {
+		return ""
+	}
+	return a.rootDir
+}
+
 type Session struct {
 	agent               *Agent
 	messages            []llm.Message

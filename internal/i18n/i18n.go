@@ -81,6 +81,11 @@ type catalog struct {
 	noActiveTask                     string
 	statusHeader                     string
 	statusUsageSummary               func(int, int, int) string
+	statusBranch                     func(string) string
+	statusDetachedHead               string
+	statusWorkspaceClean             string
+	statusWorkspaceDirty             func(int, int, int) string
+	statusWorkspaceUnavailable       func(string) string
 	statusCurrentTool                func(string) string
 	statusCurrentStep                func(int, int, string) string
 	noPendingPlan                    string
@@ -228,7 +233,14 @@ var catalogs = map[string]catalog{
 				sessionTotal,
 			)
 		},
-		statusCurrentTool: func(name string) string { return "当前工具: " + name },
+		statusBranch:         func(branch string) string { return "当前分支: " + branch },
+		statusDetachedHead:   "当前处于 detached HEAD。",
+		statusWorkspaceClean: "工作区状态: 干净",
+		statusWorkspaceDirty: func(staged, modified, untracked int) string {
+			return fmt.Sprintf("工作区状态: 已暂存 %d / 已修改 %d / 未跟踪 %d", staged, modified, untracked)
+		},
+		statusWorkspaceUnavailable: func(reason string) string { return "工作区状态不可用: " + reason },
+		statusCurrentTool:          func(name string) string { return "当前工具: " + name },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("当前步骤: %d/%d %s", index, total, title)
 		},
@@ -385,7 +397,14 @@ var catalogs = map[string]catalog{
 				sessionTotal,
 			)
 		},
-		statusCurrentTool: func(name string) string { return "Current tool: " + name },
+		statusBranch:         func(branch string) string { return "Current branch: " + branch },
+		statusDetachedHead:   "Currently on a detached HEAD.",
+		statusWorkspaceClean: "Workspace status: clean",
+		statusWorkspaceDirty: func(staged, modified, untracked int) string {
+			return fmt.Sprintf("Workspace status: staged %d / modified %d / untracked %d", staged, modified, untracked)
+		},
+		statusWorkspaceUnavailable: func(reason string) string { return "Workspace status unavailable: " + reason },
+		statusCurrentTool:          func(name string) string { return "Current tool: " + name },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("Current step: %d/%d %s", index, total, title)
 		},
@@ -708,6 +727,26 @@ func (m Messages) StatusHeader() string {
 
 func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) string {
 	return m.catalog().statusUsageSummary(sessionIn, sessionOut, sessionTotal)
+}
+
+func (m Messages) StatusBranch(branch string) string {
+	return m.catalog().statusBranch(branch)
+}
+
+func (m Messages) StatusDetachedHead() string {
+	return m.catalog().statusDetachedHead
+}
+
+func (m Messages) StatusWorkspaceClean() string {
+	return m.catalog().statusWorkspaceClean
+}
+
+func (m Messages) StatusWorkspaceDirty(staged, modified, untracked int) string {
+	return m.catalog().statusWorkspaceDirty(staged, modified, untracked)
+}
+
+func (m Messages) StatusWorkspaceUnavailable(reason string) string {
+	return m.catalog().statusWorkspaceUnavailable(reason)
 }
 
 func (m Messages) StatusCurrentTool(name string) string {

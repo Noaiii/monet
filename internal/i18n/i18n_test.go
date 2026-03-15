@@ -65,4 +65,10 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusUsageSummary(12, 3, 15); got != "会话累计 Token: 输入 12 / 输出 3 / 总计 15" {
 		t.Fatalf("unexpected status usage text: %q", got)
 	}
+	if got := msgs.StatusBranch("main"); got != "当前分支: main" {
+		t.Fatalf("unexpected status branch text: %q", got)
+	}
+	if got := msgs.StatusWorkspaceDirty(1, 2, 3); got != "工作区状态: 已暂存 1 / 已修改 2 / 未跟踪 3" {
+		t.Fatalf("unexpected status workspace text: %q", got)
+	}
 }

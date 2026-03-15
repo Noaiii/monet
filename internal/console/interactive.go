@@ -15,6 +15,7 @@ import (
 	"monet/internal/llm"
 	"monet/internal/sessionstore"
 	"monet/internal/skills"
+	"monet/internal/workspace"
 )
 
 type InteractiveOptions struct {
@@ -611,6 +612,13 @@ func (s *interactiveState) canContinue() bool {
 	return strings.TrimSpace(s.recoverablePrompt) != "" || s.session.PendingPlan() != nil
 }
 
+func (s *interactiveState) workspaceStatus() (workspace.GitStatus, error) {
+	if s == nil || s.runner == nil {
+		return workspace.GitStatus{}, nil
+	}
+	return workspace.SnapshotGit(s.runner.RootDir())
+}
+
 func (s *interactiveState) continuePrompt() (string, error) {
 	if s.session.PendingPlan() != nil {
 		return s.messages.PlanRunPrompt(), nil
@@ -640,7 +648,8 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 
 	switch fields[0] {
 	case "/status":
-		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage())
+		workspaceSnapshot, workspaceErr := s.workspaceStatus()
+		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr)
 		return interactiveCommandResult{handled: true}, nil
 	case "/continue":
 		prompt, err := s.continuePrompt()
@@ -666,7 +675,8 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask) (handled bool, shouldExit bool, err error) {
 	switch strings.TrimSpace(input) {
 	case "/status":
-		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage())
+		workspaceSnapshot, workspaceErr := s.workspaceStatus()
+		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr)
 		return true, false, nil
 	case "/cancel":
 		task.cancel()
@@ -823,10 +833,11 @@ func printPlan(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.E
 	fmt.Fprintln(out)
 }
 
-func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan, usage llm.Usage) {
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 	printStatusUsage(out, messages, theme, usage)
+	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
 	if plan != nil && len(plan.Steps) > 0 {
 		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
 		fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
@@ -834,9 +845,10 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *a
 	fmt.Fprintln(out)
 }
 
-func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot, usage llm.Usage) {
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	printStatusUsage(out, messages, theme, usage)
+	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
 	if !snapshot.Active {
 		fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 		fmt.Fprintln(out)
@@ -864,4 +876,24 @@ func printStatusUsage(out io.Writer, messages i18n.Messages, theme Theme, usage 
 		usage.OutputTokens,
 		usage.TotalTokens,
 	)))
+}
+
+func printWorkspaceStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot workspace.GitStatus, snapshotErr error) {
+	if snapshotErr != nil {
+		fmt.Fprintln(out, theme.Warning(messages.StatusWorkspaceUnavailable(snapshotErr.Error())))
+		return
+	}
+	if !snapshot.Available {
+		return
+	}
+	if snapshot.Detached {
+		fmt.Fprintln(out, theme.Warning(messages.StatusDetachedHead()))
+	} else if strings.TrimSpace(snapshot.Branch) != "" {
+		fmt.Fprintln(out, theme.Muted(messages.StatusBranch(snapshot.Branch)))
+	}
+	if snapshot.Dirty() {
+		fmt.Fprintln(out, theme.Warning(messages.StatusWorkspaceDirty(snapshot.Staged, snapshot.Modified, snapshot.Untracked)))
+		return
+	}
+	fmt.Fprintln(out, theme.Success(messages.StatusWorkspaceClean()))
 }
