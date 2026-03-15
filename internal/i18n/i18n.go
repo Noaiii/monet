@@ -97,6 +97,7 @@ type catalog struct {
 	statusHeader                     string
 	statusUsageSummary               func(int, int, int) string
 	statusTaskObjective              func(string) string
+	statusTaskRisk                   func(string) string
 	statusTaskNextStep               func(string) string
 	statusPhaseWaitingModel          string
 	statusPhasePlanning              string
@@ -276,6 +277,7 @@ var catalogs = map[string]catalog{
 			)
 		},
 		statusTaskObjective:     func(objective string) string { return "当前任务目标: " + objective },
+		statusTaskRisk:          func(risk string) string { return "当前阻塞: " + risk },
 		statusTaskNextStep:      func(next string) string { return "下一步: " + next },
 		statusPhaseWaitingModel: "当前阶段: 正在等待模型响应",
 		statusPhasePlanning:     "当前阶段: 正在生成或调整计划",
@@ -467,6 +469,7 @@ var catalogs = map[string]catalog{
 			)
 		},
 		statusTaskObjective:     func(objective string) string { return "Task objective: " + objective },
+		statusTaskRisk:          func(risk string) string { return "Current blocker: " + risk },
 		statusTaskNextStep:      func(next string) string { return "Next step: " + next },
 		statusPhaseWaitingModel: "Current phase: waiting for the model response",
 		statusPhasePlanning:     "Current phase: generating or revising the plan",
@@ -869,6 +872,10 @@ func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) st
 
 func (m Messages) StatusTaskObjective(objective string) string {
 	return m.catalog().statusTaskObjective(objective)
+}
+
+func (m Messages) StatusTaskRisk(risk string) string {
+	return m.catalog().statusTaskRisk(risk)
 }
 
 func (m Messages) StatusTaskNextStep(next string) string {

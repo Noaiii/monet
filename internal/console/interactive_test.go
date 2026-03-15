@@ -425,6 +425,23 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 	}
 }
 
+func TestPrintIdleStatusShowsTaskBriefRisk(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printIdleStatus(&out, messages, Theme{}, &agent.TaskBrief{
+		Objective: "修复长任务恢复问题",
+		Risks:     []string{"plan step 2/3 (持久化运行中状态): provider timeout"},
+	}, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
+
+	if !strings.Contains(out.String(), messages.StatusTaskRisk("plan step 2/3 (持久化运行中状态): provider timeout")) {
+		t.Fatalf("missing task risk in %q", out.String())
+	}
+}
+
 func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
