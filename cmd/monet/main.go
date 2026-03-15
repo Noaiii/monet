@@ -36,7 +36,7 @@ func run() error {
 		root        = flag.String("root", ".", "workspace root")
 		configFile  = flag.String("config", "", "optional config file path; defaults to ~/.config/monet/config.json and <root>/.monet.json when present")
 		skillsDir   = flag.String("skills-dir", "", "skills directory, relative to the workspace root unless absolute")
-		sessionFile = flag.String("session-file", "", "optional path to save session state for later resume")
+		sessionFile = flag.String("session-file", "", "path to save session state for later resume; defaults to .monet/session.json when unset")
 		logFile     = flag.String("log-file", "", "optional JSONL task log file")
 		resume      = flag.Bool("resume", false, "resume from the existing session file")
 		language    = flag.String("lang", "", "output language: zh or en")
@@ -160,7 +160,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	initialSession, loadedSkills, err := sessionstore.PrepareInitialSession(runner, skillStore, explicitSkills, sessionPath, *resume)
+	initialSession, loadedSkills, initialRuntime, err := sessionstore.PrepareInitialSession(runner, skillStore, explicitSkills, sessionPath, *resume)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, sessionPath, messages, theme, reporter, tracker, sharedInput, stdinIsTerminal, os.Stdout, os.Stderr)
+		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, initialRuntime, sessionPath, messages, theme, reporter, tracker, sharedInput, stdinIsTerminal, os.Stdout, os.Stderr)
 	case modeOneShot:
 		session := initialSession
 		if session == nil {
@@ -181,7 +181,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if err := sessionstore.Save(sessionPath, sessionstore.StateFromSession(session, loadedSkills)); err != nil {
+		if err := sessionstore.Save(sessionPath, sessionstore.StateFromSession(session, loadedSkills, sessionstore.RuntimeState{})); err != nil {
 			return err
 		}
 		fmt.Println(result)
@@ -243,12 +243,13 @@ func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTe
 	return invocation{}, fmt.Errorf("missing prompt")
 }
 
-func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, sessionFile string, messages i18n.Messages, theme console.Theme, reporter *console.EventReporter, tracker *console.TaskTracker, input *console.SharedLineInput, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
+func runInteractive(ctx context.Context, runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, initialRuntime sessionstore.RuntimeState, sessionFile string, messages i18n.Messages, theme console.Theme, reporter *console.EventReporter, tracker *console.TaskTracker, input *console.SharedLineInput, stdinIsTerminal bool, out io.Writer, errOut io.Writer) error {
 	return console.RunInteractive(ctx, console.InteractiveOptions{
 		Runner:          runner,
 		SkillStore:      skillStore,
 		InitialSkills:   initialSkills,
 		InitialSession:  initialSession,
+		InitialRuntime:  initialRuntime,
 		SessionFile:     sessionFile,
 		Messages:        messages,
 		Theme:           theme,

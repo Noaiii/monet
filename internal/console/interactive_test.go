@@ -15,6 +15,7 @@ import (
 	"monet/internal/agent"
 	"monet/internal/i18n"
 	"monet/internal/llm"
+	"monet/internal/sessionstore"
 	"monet/internal/skills"
 	"monet/internal/workspace"
 )
@@ -217,10 +218,11 @@ func TestHandleActiveCommandStatusShowsQueuedInputPreview(t *testing.T) {
 		MaxSteps: 4,
 		Client:   &interactiveStubClient{},
 	})
-	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, messages, tracker)
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, sessionstore.RuntimeState{}, messages, tracker)
+	state.setDeferredQueuedPrompt("补充第二轮约束")
 
 	var out bytes.Buffer
-	handled, shouldExit, err := state.handleActiveCommand("/status", &out, Theme{}, &interactiveTask{}, "补充第二轮约束")
+	handled, shouldExit, err := state.handleActiveCommand("/status", &out, Theme{}, &interactiveTask{})
 	if err != nil {
 		t.Fatalf("handle active command: %v", err)
 	}
@@ -245,7 +247,7 @@ func TestHandleCommandPauseWhenIdleReportsNoActiveTask(t *testing.T) {
 		MaxSteps: 4,
 		Client:   &interactiveStubClient{},
 	})
-	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, messages, nil)
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, sessionstore.RuntimeState{}, messages, nil)
 
 	var out bytes.Buffer
 	result, err := state.handleCommand("/pause", &out, Theme{})
@@ -397,6 +399,40 @@ func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+}
+
+func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &interactiveStubClient{},
+	})
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, sessionstore.RuntimeState{
+		RecoverablePrompt:    "继续修复",
+		DeferredQueuedPrompt: "补充约束",
+		RecoverablePlan: &agent.ExecutionPlan{
+			Raw: "1. [>] 检查\n2. [ ] 修改",
+			Steps: []agent.ExecutionPlanStep{
+				{Title: "检查", Status: "in_progress"},
+				{Title: "修改", Status: "pending"},
+			},
+		},
+	}, messages, nil)
+
+	if state.recoverablePrompt != "继续修复" {
+		t.Fatalf("unexpected recoverable prompt: %q", state.recoverablePrompt)
+	}
+	if state.queuedStatusInput() != "补充约束" {
+		t.Fatalf("unexpected queued prompt: %q", state.queuedStatusInput())
+	}
+	if state.session.PendingPlan() == nil || len(state.session.PendingPlan().Steps) != 2 {
+		t.Fatalf("expected recoverable plan to be restored, got %+v", state.session.PendingPlan())
 	}
 }
 

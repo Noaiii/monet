@@ -26,6 +26,17 @@ func TestSaveRoundTrip(t *testing.T) {
 			},
 		},
 		ActiveSkills: []string{"backend-review"},
+		Runtime: RuntimeState{
+			RecoverablePrompt:    "继续修复测试",
+			DeferredQueuedPrompt: "补充文档",
+			RecoverablePlan: &agent.ExecutionPlan{
+				Raw: "1. 修复测试\n2. 更新文档",
+				Steps: []agent.ExecutionPlanStep{
+					{Title: "修复测试", Status: "completed"},
+					{Title: "更新文档", Status: "pending"},
+				},
+			},
+		},
 	}
 
 	if err := Save(path, want); err != nil {
@@ -44,6 +55,12 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 	if got.Session.PendingPlan == nil || len(got.Session.PendingPlan.Steps) != 2 {
 		t.Fatalf("unexpected pending plan: %+v", got.Session.PendingPlan)
+	}
+	if got.Runtime.RecoverablePrompt != "继续修复测试" || got.Runtime.DeferredQueuedPrompt != "补充文档" {
+		t.Fatalf("unexpected runtime state: %+v", got.Runtime)
+	}
+	if got.Runtime.RecoverablePlan == nil || len(got.Runtime.RecoverablePlan.Steps) != 2 {
+		t.Fatalf("unexpected recoverable plan: %+v", got.Runtime.RecoverablePlan)
 	}
 }
 
@@ -66,7 +83,7 @@ func TestPrepareInitialSessionRestoresPersistedSkillsAndMergesExplicitOnes(t *te
 	}
 
 	runner := agent.New(agent.Config{})
-	_, activeSkills, err := PrepareInitialSession(runner, store, explicit, sessionFile, true)
+	_, activeSkills, runtime, err := PrepareInitialSession(runner, store, explicit, sessionFile, true)
 	if err != nil {
 		t.Fatalf("prepare initial session: %v", err)
 	}
@@ -75,6 +92,9 @@ func TestPrepareInitialSessionRestoresPersistedSkillsAndMergesExplicitOnes(t *te
 	}
 	if activeSkills[0].Name != "backend-review" || activeSkills[1].Name != "frontend-review" {
 		t.Fatalf("unexpected merged skills: %+v", activeSkills)
+	}
+	if runtime != (RuntimeState{}) {
+		t.Fatalf("expected empty runtime, got %+v", runtime)
 	}
 }
 
@@ -89,9 +109,39 @@ func TestResolvePathResolvesRelativeToWorkspace(t *testing.T) {
 
 func TestPrepareInitialSessionRequiresSessionFileForResume(t *testing.T) {
 	runner := agent.New(agent.Config{})
-	_, _, err := PrepareInitialSession(runner, nil, nil, "", true)
+	_, _, _, err := PrepareInitialSession(runner, nil, nil, "", true)
 	if err == nil {
 		t.Fatal("expected resume without session file to fail")
+	}
+}
+
+func TestSaveRuntimeUpdatesOnlyRuntimeSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	if err := Save(path, PersistedSession{
+		Session: agent.SessionState{
+			SystemAdditions: map[string]string{"skills": "## skill"},
+		},
+		ActiveSkills: []string{"backend-review"},
+	}); err != nil {
+		t.Fatalf("save session: %v", err)
+	}
+
+	runtime := RuntimeState{
+		RecoverablePrompt: "继续执行",
+	}
+	if err := SaveRuntime(path, runtime); err != nil {
+		t.Fatalf("save runtime: %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("load session: %v", err)
+	}
+	if got.Runtime.RecoverablePrompt != "继续执行" {
+		t.Fatalf("unexpected runtime state: %+v", got.Runtime)
+	}
+	if got.Session.SystemAdditions["skills"] != "## skill" || len(got.ActiveSkills) != 1 {
+		t.Fatalf("session data should be preserved, got %+v", got)
 	}
 }
 

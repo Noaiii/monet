@@ -19,8 +19,9 @@ type TaskSnapshot struct {
 }
 
 type TaskTracker struct {
-	mu       sync.Mutex
-	snapshot TaskSnapshot
+	mu             sync.Mutex
+	snapshot       TaskSnapshot
+	checkpointHook func(agent.Event)
 }
 
 // TaskTracker converts the agent event stream into a compact "what is happening
@@ -38,13 +39,23 @@ func (t *TaskTracker) Snapshot() TaskSnapshot {
 	return t.snapshot
 }
 
+// SetCheckpointHook registers a best-effort callback for long-task recovery
+// checkpoints such as plan creation, step completion, and turn failure.
+func (t *TaskTracker) SetCheckpointHook(hook func(agent.Event)) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.checkpointHook = hook
+}
+
 func (t *TaskTracker) WriteEvent(event agent.Event) error {
 	if t == nil {
 		return nil
 	}
 
 	t.mu.Lock()
-	defer t.mu.Unlock()
 
 	// Keep the projection deliberately lossy: the interactive status view only
 	// needs the latest visible step/tool/plan, not the full event history.
@@ -113,7 +124,22 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 	case "turn_complete":
 		t.snapshot = TaskSnapshot{}
 	}
+	hook := t.checkpointHook
+	shouldCheckpoint := shouldCheckpointEvent(event)
+	t.mu.Unlock()
+	if hook != nil && shouldCheckpoint {
+		hook(event)
+	}
 	return nil
+}
+
+func shouldCheckpointEvent(event agent.Event) bool {
+	switch event.Type {
+	case "plan_created", "plan_step_started", "plan_step_completed", "turn_error":
+		return true
+	default:
+		return false
+	}
 }
 
 func firstNonEmpty(values ...string) string {

@@ -1,6 +1,7 @@
 package console
 
 import (
+	"strings"
 	"testing"
 
 	"monet/internal/agent"
@@ -68,5 +69,30 @@ func TestTaskTrackerProjectsVisiblePhase(t *testing.T) {
 		if got := tracker.Snapshot().Phase; got != wantPhases[index] {
 			t.Fatalf("event %d produced phase %q, want %q", index, got, wantPhases[index])
 		}
+	}
+}
+
+func TestTaskTrackerCheckpointHookRunsForPlanEvents(t *testing.T) {
+	tracker := NewTaskTracker()
+	var checkpointed []string
+	tracker.SetCheckpointHook(func(event agent.Event) {
+		checkpointed = append(checkpointed, event.Type)
+	})
+
+	for _, event := range []agent.Event{
+		{Type: "user_turn"},
+		{Type: "plan_created"},
+		{Type: "tool_call"},
+		{Type: "plan_step_completed"},
+		{Type: "turn_error"},
+	} {
+		if err := tracker.WriteEvent(event); err != nil {
+			t.Fatalf("write event: %v", err)
+		}
+	}
+
+	got := strings.Join(checkpointed, ",")
+	if got != "plan_created,plan_step_completed,turn_error" {
+		t.Fatalf("unexpected checkpoint events: %q", got)
 	}
 }

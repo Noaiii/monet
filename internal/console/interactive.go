@@ -23,6 +23,7 @@ type InteractiveOptions struct {
 	SkillStore      *skills.Store
 	InitialSkills   []skills.Skill
 	InitialSession  *agent.Session
+	InitialRuntime  sessionstore.RuntimeState
 	SessionFile     string
 	Messages        i18n.Messages
 	Theme           Theme
@@ -87,14 +88,14 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 		return runInteractiveSync(ctx, opts)
 	}
 
-	state := newInteractiveState(opts.Runner, opts.SkillStore, opts.InitialSkills, opts.InitialSession, opts.Messages, opts.Tracker)
+	state := newInteractiveState(opts.Runner, opts.SkillStore, opts.InitialSkills, opts.InitialSession, opts.InitialRuntime, opts.Messages, opts.Tracker)
+	installCheckpointHook(opts.Tracker, opts.SessionFile, state)
 
 	printInteractiveBanner(opts.Out, opts.Messages, opts.Theme, state.activeSkillNames())
 
 	var (
-		activeTask   *interactiveTask
-		exitOnTask   bool
-		queuedPrompt string
+		activeTask *interactiveTask
+		exitOnTask bool
 	)
 
 	for {
@@ -126,14 +127,15 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				return nil
 			}
 			if nextTask != "" {
+				if !resumeQueuedInput {
+					state.clearDeferredQueuedPrompt()
+				}
+				state.setRecoverablePrompt(nextTask)
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
 				activeTask = startInteractiveTask(ctx, state, nextTask, opts.Reporter, opts.Out, opts.Messages, opts.Theme)
 				exitOnTask = false
-				if resumeQueuedInput {
-					queuedPrompt = state.takeDeferredQueuedPrompt()
-				} else {
-					state.clearDeferredQueuedPrompt()
-					queuedPrompt = ""
-				}
 				fmt.Fprintln(opts.Out, opts.Theme.Muted(opts.Messages.TaskControlHint()))
 				fmt.Fprintln(opts.Out)
 			}
@@ -162,16 +164,14 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				if errors.Is(result.err, context.Canceled) {
 					switch finishedTask.stopMode {
 					case taskStopPause:
-						if strings.TrimSpace(queuedPrompt) != "" {
-							state.setDeferredQueuedPrompt(queuedPrompt)
-							queuedPrompt = ""
+						if strings.TrimSpace(state.queuedStatusInput()) != "" {
 							fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskQueuedInputPreserved()))
 						}
 						fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskPaused()))
 						printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
 						fmt.Fprintln(opts.Out)
 					case taskStopExit:
-						queuedPrompt = ""
+						state.clearDeferredQueuedPrompt()
 					default:
 						fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskCancelled()))
 						printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
@@ -183,13 +183,17 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				} else {
 					printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
 				}
-				if strings.TrimSpace(queuedPrompt) != "" {
-					queuedPrompt = ""
+				if finishedTask.stopMode != taskStopPause && strings.TrimSpace(state.queuedStatusInput()) != "" {
+					state.clearDeferredQueuedPrompt()
 					fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskQueuedInputDroppedAfterError()))
 					fmt.Fprintln(opts.Out)
 				}
+				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+					return err
+				}
 			} else {
 				state.clearRecoverablePrompt()
+				state.clearRecoverablePlan()
 				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 					return err
 				}
@@ -211,13 +215,18 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				}
 				return nil
 			}
-			if followUp := strings.TrimSpace(queuedPrompt); followUp != "" {
-				queuedPrompt = ""
-				fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskContinuingQueuedInput()))
-				fmt.Fprintln(opts.Out)
-				activeTask = startInteractiveTask(ctx, state, followUp, opts.Reporter, opts.Out, opts.Messages, opts.Theme)
-				fmt.Fprintln(opts.Out, opts.Theme.Muted(opts.Messages.TaskControlHint()))
-				fmt.Fprintln(opts.Out)
+			if result.err == nil {
+				if followUp := strings.TrimSpace(state.takeDeferredQueuedPrompt()); followUp != "" {
+					fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskContinuingQueuedInput()))
+					fmt.Fprintln(opts.Out)
+					state.setRecoverablePrompt(followUp)
+					if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+						return err
+					}
+					activeTask = startInteractiveTask(ctx, state, followUp, opts.Reporter, opts.Out, opts.Messages, opts.Theme)
+					fmt.Fprintln(opts.Out, opts.Theme.Muted(opts.Messages.TaskControlHint()))
+					fmt.Fprintln(opts.Out)
+				}
 			}
 		case <-time.After(75 * time.Millisecond):
 			// Poll only for complete control lines. Reading raw keystrokes here can
@@ -251,7 +260,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 			suspendReporterForInputEcho(opts.Reporter)
 			echoInteractiveInput(opts.Out, opts.Theme, line)
 			if strings.HasPrefix(line, "/") {
-				handled, shouldExit, err := state.handleActiveCommand(line, opts.Out, opts.Theme, activeTask, queuedPrompt)
+				handled, shouldExit, err := state.handleActiveCommand(line, opts.Out, opts.Theme, activeTask)
 				if err != nil {
 					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
 					resumeReporterAfterInput(opts.Reporter, true)
@@ -270,7 +279,8 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				continue
 			}
 
-			queuedPrompt = queueFollowUpInput(queuedPrompt, line)
+			state.setDeferredQueuedPrompt(queueFollowUpInput(state.queuedStatusInput(), line))
+			_ = sessionstore.SaveRuntime(opts.SessionFile, state.runtimeSnapshot())
 			fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskInputQueued()))
 			fmt.Fprintln(opts.Out)
 			resumeReporterAfterInput(opts.Reporter, true)
@@ -279,7 +289,8 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 }
 
 func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
-	state := newInteractiveState(opts.Runner, opts.SkillStore, opts.InitialSkills, opts.InitialSession, opts.Messages, opts.Tracker)
+	state := newInteractiveState(opts.Runner, opts.SkillStore, opts.InitialSkills, opts.InitialSession, opts.InitialRuntime, opts.Messages, opts.Tracker)
+	installCheckpointHook(opts.Tracker, opts.SessionFile, state)
 
 	printInteractiveBanner(opts.Out, opts.Messages, opts.Theme, state.activeSkillNames())
 
@@ -339,6 +350,10 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 		if strings.TrimSpace(command.prompt) != "" {
 			prompt = command.prompt
 		}
+		state.setRecoverablePrompt(prompt)
+		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+			return err
+		}
 
 		var stopWaiting func()
 		if opts.Reporter != nil {
@@ -358,6 +373,9 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 				return nil
 			}
 			state.setRecoverablePrompt(prompt)
+			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
+				return err
+			}
 			if opts.Reporter == nil {
 				printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
 				printRecoveryHint(opts.ErrOut, opts.Messages, opts.Theme, state)
@@ -365,6 +383,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 			continue
 		}
 		state.clearRecoverablePrompt()
+		state.clearRecoverablePlan()
 		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 			return err
 		}
@@ -383,7 +402,17 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 }
 
 func saveInteractiveSession(path string, state *interactiveState) error {
-	return sessionstore.Save(path, sessionstore.StateFromSession(state.session, state.activeSkillSlice()))
+	return sessionstore.Save(path, sessionstore.StateFromSession(state.session, state.activeSkillSlice(), state.runtimeSnapshot()))
+}
+
+func installCheckpointHook(tracker *TaskTracker, sessionFile string, state *interactiveState) {
+	if tracker == nil {
+		return
+	}
+	tracker.SetCheckpointHook(func(event agent.Event) {
+		state.applyCheckpointEvent(event)
+		_ = sessionstore.SaveRuntime(sessionFile, state.runtimeSnapshot())
+	})
 }
 
 func handleIdleInteractiveInput(state *interactiveState, sessionFile string, messages i18n.Messages, theme Theme, input string, out io.Writer, errOut io.Writer) (string, bool, bool, error) {
@@ -585,23 +614,30 @@ type interactiveState struct {
 	// after a failure or user-triggered cancellation.
 	recoverablePrompt    string
 	deferredQueuedPrompt string
+	recoverablePlan      *agent.ExecutionPlan
 	messages             i18n.Messages
 	tracker              *TaskTracker
 }
 
-func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, messages i18n.Messages, tracker *TaskTracker) *interactiveState {
+func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, runtime sessionstore.RuntimeState, messages i18n.Messages, tracker *TaskTracker) *interactiveState {
 	session := initialSession
 	if session == nil {
 		session = runner.NewSession()
 	}
+	if runtime.RecoverablePlan != nil {
+		session.SetPendingPlan(runtime.RecoverablePlan)
+	}
 
 	state := &interactiveState{
-		runner:       runner,
-		session:      session,
-		skillStore:   skillStore,
-		activeSkills: make(map[string]skills.Skill),
-		messages:     messages,
-		tracker:      tracker,
+		runner:               runner,
+		session:              session,
+		skillStore:           skillStore,
+		activeSkills:         make(map[string]skills.Skill),
+		recoverablePrompt:    strings.TrimSpace(runtime.RecoverablePrompt),
+		deferredQueuedPrompt: strings.TrimSpace(runtime.DeferredQueuedPrompt),
+		recoverablePlan:      clonePlan(runtime.RecoverablePlan),
+		messages:             messages,
+		tracker:              tracker,
 	}
 	for _, skill := range initialSkills {
 		state.activateSkill(skill)
@@ -614,6 +650,7 @@ func (s *interactiveState) resetSession() {
 	s.session = s.runner.NewSession()
 	s.clearRecoverablePrompt()
 	s.clearDeferredQueuedPrompt()
+	s.clearRecoverablePlan()
 	s.syncSkillPrompt()
 }
 
@@ -672,6 +709,42 @@ func (s *interactiveState) clearDeferredQueuedPrompt() {
 	s.deferredQueuedPrompt = ""
 }
 
+func (s *interactiveState) setRecoverablePlan(plan *agent.ExecutionPlan) {
+	s.recoverablePlan = clonePlan(plan)
+}
+
+func (s *interactiveState) clearRecoverablePlan() {
+	s.recoverablePlan = nil
+}
+
+func (s *interactiveState) applyCheckpointEvent(event agent.Event) {
+	if s == nil {
+		return
+	}
+	if event.PlanState != nil {
+		s.setRecoverablePlan(event.PlanState)
+		return
+	}
+	if event.Type == "turn_error" && s.session.PendingPlan() == nil {
+		s.clearRecoverablePlan()
+	}
+}
+
+func (s *interactiveState) runtimeSnapshot() sessionstore.RuntimeState {
+	if s == nil {
+		return sessionstore.RuntimeState{}
+	}
+	plan := s.session.PendingPlan()
+	if plan == nil {
+		plan = s.recoverablePlan
+	}
+	return sessionstore.RuntimeState{
+		RecoverablePrompt:    strings.TrimSpace(s.recoverablePrompt),
+		DeferredQueuedPrompt: strings.TrimSpace(s.deferredQueuedPrompt),
+		RecoverablePlan:      clonePlan(plan),
+	}
+}
+
 func (s *interactiveState) canContinue() bool {
 	return strings.TrimSpace(s.recoverablePrompt) != "" || s.session.PendingPlan() != nil
 }
@@ -723,7 +796,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
 		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
 			queuedInput:     s.queuedStatusInput(),
-			showRecoveryTip: s.hasRecoverablePrompt(),
+			showRecoveryTip: s.canContinue(),
 		})
 		return interactiveCommandResult{handled: true}, nil
 	case "/continue":
@@ -751,12 +824,12 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	}
 }
 
-func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask, queuedPrompt string) (handled bool, shouldExit bool, err error) {
+func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask) (handled bool, shouldExit bool, err error) {
 	switch strings.TrimSpace(input) {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
 		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
-			queuedInput: queuedPrompt,
+			queuedInput: s.queuedStatusInput(),
 		})
 		return true, false, nil
 	case "/pause":
@@ -858,6 +931,7 @@ func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, the
 		return interactiveCommandResult{prompt: s.messages.PlanRunPrompt()}, nil
 	case "clear":
 		s.session.ClearPendingPlan()
+		s.clearRecoverablePlan()
 		fmt.Fprintln(out, theme.Info(s.messages.PlanCleared()))
 		fmt.Fprintln(out)
 		return interactiveCommandResult{handled: true}, nil
@@ -866,6 +940,7 @@ func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, the
 		if err != nil {
 			return interactiveCommandResult{handled: true}, errors.New(s.messages.NoPendingPlan())
 		}
+		s.setRecoverablePlan(s.session.PendingPlan())
 		fmt.Fprintln(out, theme.Info(s.messages.PlanSkipped(step.Title)))
 		printPlan(out, s.messages, theme, s.session.PendingPlan())
 		return interactiveCommandResult{handled: true}, nil
@@ -884,6 +959,7 @@ func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, the
 		if err := s.session.MovePendingPlanStep(from, to); err != nil {
 			return interactiveCommandResult{handled: true}, err
 		}
+		s.setRecoverablePlan(s.session.PendingPlan())
 		fmt.Fprintln(out, theme.Info(s.messages.PlanMoved(from, to)))
 		printPlan(out, s.messages, theme, s.session.PendingPlan())
 		return interactiveCommandResult{handled: true}, nil
@@ -1030,4 +1106,18 @@ func printWorkspaceStatus(out io.Writer, messages i18n.Messages, theme Theme, sn
 		return
 	}
 	fmt.Fprintln(out, theme.Success(messages.StatusWorkspaceClean()))
+}
+
+func clonePlan(plan *agent.ExecutionPlan) *agent.ExecutionPlan {
+	if plan == nil {
+		return nil
+	}
+	cloned := &agent.ExecutionPlan{
+		Raw: plan.Raw,
+	}
+	if len(plan.Steps) > 0 {
+		cloned.Steps = make([]agent.ExecutionPlanStep, len(plan.Steps))
+		copy(cloned.Steps, plan.Steps)
+	}
+	return cloned
 }

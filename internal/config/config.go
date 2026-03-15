@@ -74,6 +74,7 @@ func Defaults() Settings {
 		ColorMode:          "auto",
 		Theme:              "default",
 		SkillsDir:          "skills",
+		SessionFile:        ".monet/session.json",
 		RequestTimeoutSec:  300,
 		MaxHistoryMessages: 12,
 		MaxSteps:           8,

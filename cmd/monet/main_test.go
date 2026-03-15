@@ -16,6 +16,7 @@ import (
 	"monet/internal/console"
 	"monet/internal/i18n"
 	"monet/internal/llm"
+	"monet/internal/sessionstore"
 	"monet/internal/skills"
 )
 
@@ -118,6 +119,7 @@ func TestRunInteractiveClearAndExit(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		nil,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -199,6 +201,7 @@ func TestRunInteractiveSkillUseInjectsSystemPrompt(t *testing.T) {
 		skills.NewStore(skillsRoot),
 		nil,
 		nil,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -264,6 +267,7 @@ func TestRunInteractiveShowsWaitingNoticeForSlowResponse(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		nil,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -327,6 +331,7 @@ func TestRunInteractivePlanCommands(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		session,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -397,6 +402,7 @@ func TestRunInteractivePlanRunExecutesPendingPlan(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		session,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -454,6 +460,7 @@ func TestRunInteractiveStatusShowsSessionUsage(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		nil,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -515,6 +522,7 @@ func TestRunInteractiveStatusShowsGitWorkspaceSummary(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		nil,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -578,6 +586,7 @@ func TestRunInteractiveRetryReplaysLastFailedPrompt(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		nil,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,
@@ -649,6 +658,7 @@ func TestRunInteractiveContinueRunsPendingPlan(t *testing.T) {
 		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
 		nil,
 		session,
+		sessionstore.RuntimeState{},
 		"",
 		messages,
 		theme,

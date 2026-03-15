@@ -53,6 +53,13 @@ func TestLoadReadsColorAndThemeFromEnv(t *testing.T) {
 	}
 }
 
+func TestDefaultsEnableWorkspaceSessionFile(t *testing.T) {
+	settings := Defaults()
+	if settings.SessionFile != ".monet/session.json" {
+		t.Fatalf("unexpected default session file: %q", settings.SessionFile)
+	}
+}
+
 func TestResolvePrefersWorkspaceConfigOverGlobalConfig(t *testing.T) {
 	workspace := t.TempDir()
 	home := t.TempDir()

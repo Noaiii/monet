@@ -194,10 +194,11 @@ func (s *Session) generatePlan(ctx context.Context, messages []llm.Message, syst
 	}
 
 	s.recordEvent(Event{
-		Type:    "plan_created",
-		Turn:    s.turn,
-		Content: plan.Raw,
-		Plan:    RenderExecutionPlan(plan),
+		Type:      "plan_created",
+		Turn:      s.turn,
+		Content:   plan.Raw,
+		Plan:      RenderExecutionPlan(plan),
+		PlanState: cloneExecutionPlan(plan),
 	})
 	return plan, resp.Usage, nil
 }
@@ -347,6 +348,7 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 			PlanTotal: len(plan.Steps),
 			Content:   plan.Steps[index].Title,
 			Plan:      RenderExecutionPlan(plan),
+			PlanState: cloneExecutionPlan(plan),
 		})
 
 		// Each plan step is executed as its own focused sub-turn so the model can
@@ -379,6 +381,7 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 			PlanTotal: len(plan.Steps),
 			Content:   plan.Steps[index].Title,
 			Plan:      RenderExecutionPlan(plan),
+			PlanState: cloneExecutionPlan(plan),
 		})
 	}
 

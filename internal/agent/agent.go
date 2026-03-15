@@ -113,6 +113,7 @@ type Event struct {
 	CumulativeUsage *llm.Usage      `json:"cumulative_usage,omitempty"`
 	PlanIndex       int             `json:"plan_index,omitempty"`
 	PlanTotal       int             `json:"plan_total,omitempty"`
+	PlanState       *ExecutionPlan  `json:"plan_state,omitempty"`
 }
 
 type EventSink interface {
@@ -179,6 +180,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 			Content:         s.planProgressSummary(),
 			Usage:           usagePtr(turnUsage),
 			CumulativeUsage: usagePtr(s.cumulativeUsage),
+			PlanState:       cloneExecutionPlan(s.pendingPlan),
 		})
 		return "", err
 	}
@@ -314,6 +316,14 @@ func (s *Session) ClearPendingPlan() {
 		return
 	}
 	s.pendingPlan = nil
+}
+
+// SetPendingPlan replaces the session's recoverable execution plan snapshot.
+func (s *Session) SetPendingPlan(plan *ExecutionPlan) {
+	if s == nil {
+		return
+	}
+	s.pendingPlan = cloneExecutionPlan(plan)
 }
 
 func (s *Session) SkipNextPendingPlanStep() (ExecutionPlanStep, error) {

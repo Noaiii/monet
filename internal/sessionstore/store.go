@@ -14,6 +14,15 @@ import (
 type PersistedSession struct {
 	Session      agent.SessionState `json:"session"`
 	ActiveSkills []string           `json:"active_skills,omitempty"`
+	Runtime      RuntimeState       `json:"runtime,omitempty"`
+}
+
+// RuntimeState stores interactive recovery hints that should survive crashes
+// even while a long-running turn is still in progress.
+type RuntimeState struct {
+	RecoverablePrompt    string               `json:"recoverable_prompt,omitempty"`
+	DeferredQueuedPrompt string               `json:"deferred_queued_prompt,omitempty"`
+	RecoverablePlan      *agent.ExecutionPlan `json:"recoverable_plan,omitempty"`
 }
 
 func ResolvePath(workspaceRoot, configured string) string {
@@ -41,6 +50,25 @@ func Load(path string) (PersistedSession, error) {
 }
 
 func Save(path string, state PersistedSession) error {
+	return savePersisted(path, state)
+}
+
+// SaveRuntime updates only the interactive recovery metadata while keeping the
+// last full session snapshot intact.
+func SaveRuntime(path string, runtime RuntimeState) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+
+	state, err := Load(path)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("load session file: %w", err)
+	}
+	state.Runtime = runtime
+	return savePersisted(path, state)
+}
+
+func savePersisted(path string, state PersistedSession) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
@@ -63,31 +91,32 @@ func Save(path string, state PersistedSession) error {
 	return nil
 }
 
-func PrepareInitialSession(runner *agent.Agent, skillStore *skills.Store, explicitSkills []skills.Skill, sessionFile string, resume bool) (*agent.Session, []skills.Skill, error) {
+func PrepareInitialSession(runner *agent.Agent, skillStore *skills.Store, explicitSkills []skills.Skill, sessionFile string, resume bool) (*agent.Session, []skills.Skill, RuntimeState, error) {
 	session := runner.NewSession()
 	activeSkills := append([]skills.Skill(nil), explicitSkills...)
 
 	if !resume {
-		return session, activeSkills, nil
+		return session, activeSkills, RuntimeState{}, nil
 	}
 	if strings.TrimSpace(sessionFile) == "" {
-		return nil, nil, fmt.Errorf("-resume requires -session-file")
+		return nil, nil, RuntimeState{}, fmt.Errorf("-resume requires -session-file")
 	}
 
 	persisted, err := Load(sessionFile)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load session file: %w", err)
+		return nil, nil, RuntimeState{}, fmt.Errorf("load session file: %w", err)
 	}
 
 	session = runner.NewSessionFromState(persisted.Session)
 	activeSkills = mergeSkillSets(loadExistingSkills(skillStore, persisted.ActiveSkills), activeSkills)
-	return session, activeSkills, nil
+	return session, activeSkills, persisted.Runtime, nil
 }
 
-func StateFromSession(session *agent.Session, activeSkills []skills.Skill) PersistedSession {
+func StateFromSession(session *agent.Session, activeSkills []skills.Skill, runtime RuntimeState) PersistedSession {
 	return PersistedSession{
 		Session:      session.Snapshot(),
 		ActiveSkills: skillNames(activeSkills),
+		Runtime:      runtime,
 	}
 }
 
