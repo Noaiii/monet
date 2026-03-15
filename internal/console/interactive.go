@@ -640,7 +640,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 
 	switch fields[0] {
 	case "/status":
-		printIdleStatus(out, s.messages, theme, s.session.PendingPlan())
+		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage())
 		return interactiveCommandResult{handled: true}, nil
 	case "/continue":
 		prompt, err := s.continuePrompt()
@@ -666,7 +666,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask) (handled bool, shouldExit bool, err error) {
 	switch strings.TrimSpace(input) {
 	case "/status":
-		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker))
+		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage())
 		return true, false, nil
 	case "/cancel":
 		task.cancel()
@@ -823,9 +823,10 @@ func printPlan(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.E
 	fmt.Fprintln(out)
 }
 
-func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan) {
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan, usage llm.Usage) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
+	printStatusUsage(out, messages, theme, usage)
 	if plan != nil && len(plan.Steps) > 0 {
 		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
 		fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
@@ -833,8 +834,9 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *a
 	fmt.Fprintln(out)
 }
 
-func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot) {
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot, usage llm.Usage) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
+	printStatusUsage(out, messages, theme, usage)
 	if !snapshot.Active {
 		fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 		fmt.Fprintln(out)
@@ -851,4 +853,15 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snaps
 		fmt.Fprintln(out, theme.Muted(snapshot.Plan))
 	}
 	fmt.Fprintln(out)
+}
+
+func printStatusUsage(out io.Writer, messages i18n.Messages, theme Theme, usage llm.Usage) {
+	if usage.IsZero() {
+		return
+	}
+	fmt.Fprintln(out, theme.Usage(messages.StatusUsageSummary(
+		usage.InputTokens,
+		usage.OutputTokens,
+		usage.TotalTokens,
+	)))
 }

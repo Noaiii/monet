@@ -415,6 +415,63 @@ func TestRunInteractivePlanRunExecutesPendingPlan(t *testing.T) {
 	}
 }
 
+func TestRunInteractiveStatusShowsSessionUsage(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := console.NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &stubClient{
+		responses: []llm.Response{
+			{
+				Content: "第一轮回复",
+				Usage:   llm.Usage{InputTokens: 21, OutputTokens: 8, TotalTokens: 29},
+			},
+		},
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	input := bytes.NewBufferString(stringsJoin(
+		"先来一轮",
+		"/status",
+		"/exit",
+	))
+
+	err = runInteractive(
+		context.Background(),
+		runner,
+		skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		nil,
+		nil,
+		"",
+		messages,
+		theme,
+		nil,
+		nil,
+		console.NewSharedLineInput(bufio.NewReader(input), nil, false),
+		false,
+		&stdout,
+		&stderr,
+	)
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	if !strings.Contains(stdout.String(), "会话累计 Token: 输入 21 / 输出 8 / 总计 29") {
+		t.Fatalf("missing status usage summary: %q", stdout.String())
+	}
+}
+
 func TestRunInteractiveRetryReplaysLastFailedPrompt(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {

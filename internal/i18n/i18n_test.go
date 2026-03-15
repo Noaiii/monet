@@ -62,4 +62,7 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.RecoveryHint(); got != "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。" {
 		t.Fatalf("unexpected recovery hint text: %q", got)
 	}
+	if got := msgs.StatusUsageSummary(12, 3, 15); got != "会话累计 Token: 输入 12 / 输出 3 / 总计 15" {
+		t.Fatalf("unexpected status usage text: %q", got)
+	}
 }

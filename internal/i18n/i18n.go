@@ -80,6 +80,7 @@ type catalog struct {
 	recoveryHint                     string
 	noActiveTask                     string
 	statusHeader                     string
+	statusUsageSummary               func(int, int, int) string
 	statusCurrentTool                func(string) string
 	statusCurrentStep                func(int, int, string) string
 	noPendingPlan                    string
@@ -219,7 +220,15 @@ var catalogs = map[string]catalog{
 		recoveryHint:                     "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。",
 		noActiveTask:                     "当前没有运行中的任务。",
 		statusHeader:                     "当前状态",
-		statusCurrentTool:                func(name string) string { return "当前工具: " + name },
+		statusUsageSummary: func(sessionIn, sessionOut, sessionTotal int) string {
+			return fmt.Sprintf(
+				"会话累计 Token: 输入 %d / 输出 %d / 总计 %d",
+				sessionIn,
+				sessionOut,
+				sessionTotal,
+			)
+		},
+		statusCurrentTool: func(name string) string { return "当前工具: " + name },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("当前步骤: %d/%d %s", index, total, title)
 		},
@@ -368,7 +377,15 @@ var catalogs = map[string]catalog{
 		recoveryHint:                     "Use /continue to resume the current plan or recover the last failed/cancelled request. Use /retry to rerun the most recent failed request as-is.",
 		noActiveTask:                     "No task is currently running.",
 		statusHeader:                     "Current status",
-		statusCurrentTool:                func(name string) string { return "Current tool: " + name },
+		statusUsageSummary: func(sessionIn, sessionOut, sessionTotal int) string {
+			return fmt.Sprintf(
+				"Session token usage: in %d / out %d / total %d",
+				sessionIn,
+				sessionOut,
+				sessionTotal,
+			)
+		},
+		statusCurrentTool: func(name string) string { return "Current tool: " + name },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("Current step: %d/%d %s", index, total, title)
 		},
@@ -687,6 +704,10 @@ func (m Messages) NoActiveTask() string {
 
 func (m Messages) StatusHeader() string {
 	return m.catalog().statusHeader
+}
+
+func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) string {
+	return m.catalog().statusUsageSummary(sessionIn, sessionOut, sessionTotal)
 }
 
 func (m Messages) StatusCurrentTool(name string) string {
