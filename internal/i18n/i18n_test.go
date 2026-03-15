@@ -86,4 +86,7 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusPhasePlanStep(); got != "当前阶段: 正在执行计划步骤" {
 		t.Fatalf("unexpected plan step phase text: %q", got)
 	}
+	if got := msgs.StatusQueuedInput("补充第二轮约束"); got != "排队中的补充输入: 补充第二轮约束" {
+		t.Fatalf("unexpected queued input status text: %q", got)
+	}
 }

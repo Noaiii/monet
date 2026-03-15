@@ -89,6 +89,7 @@ type catalog struct {
 	statusPhaseAssistant             string
 	statusPhaseTool                  func(string) string
 	statusPhasePlanStep              string
+	statusQueuedInput                func(string) string
 	statusBranch                     func(string) string
 	statusDetachedHead               string
 	statusWorkspaceClean             string
@@ -249,6 +250,7 @@ var catalogs = map[string]catalog{
 		statusPhaseAssistant:    "当前阶段: 正在整理回答",
 		statusPhaseTool:         func(name string) string { return "当前阶段: 正在执行工具 " + name },
 		statusPhasePlanStep:     "当前阶段: 正在执行计划步骤",
+		statusQueuedInput:       func(preview string) string { return "排队中的补充输入: " + preview },
 		statusBranch:            func(branch string) string { return "当前分支: " + branch },
 		statusDetachedHead:      "当前处于 detached HEAD。",
 		statusWorkspaceClean:    "工作区状态: 干净",
@@ -421,6 +423,7 @@ var catalogs = map[string]catalog{
 		statusPhaseAssistant:    "Current phase: preparing the assistant response",
 		statusPhaseTool:         func(name string) string { return "Current phase: running tool " + name },
 		statusPhasePlanStep:     "Current phase: running the current plan step",
+		statusQueuedInput:       func(preview string) string { return "Queued follow-up input: " + preview },
 		statusBranch:            func(branch string) string { return "Current branch: " + branch },
 		statusDetachedHead:      "Currently on a detached HEAD.",
 		statusWorkspaceClean:    "Workspace status: clean",
@@ -783,6 +786,10 @@ func (m Messages) StatusPhaseTool(name string) string {
 
 func (m Messages) StatusPhasePlanStep() string {
 	return m.catalog().statusPhasePlanStep
+}
+
+func (m Messages) StatusQueuedInput(preview string) string {
+	return m.catalog().statusQueuedInput(preview)
 }
 
 func (m Messages) StatusBranch(branch string) string {

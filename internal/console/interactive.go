@@ -51,6 +51,11 @@ type interactiveCommandResult struct {
 	prompt  string
 }
 
+type statusDisplayHints struct {
+	queuedInput     string
+	showRecoveryTip bool
+}
+
 // RunInteractive owns the interactive session loop so cmd/monet can stay an
 // assembly layer while terminal control, session mutation, and task handoff
 // evolve behind a package boundary.
@@ -204,7 +209,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 			suspendReporterForInputEcho(opts.Reporter)
 			echoInteractiveInput(opts.Out, opts.Theme, line)
 			if strings.HasPrefix(line, "/") {
-				handled, shouldExit, err := state.handleActiveCommand(line, opts.Out, opts.Theme, activeTask)
+				handled, shouldExit, err := state.handleActiveCommand(line, opts.Out, opts.Theme, activeTask, queuedPrompt)
 				if err != nil {
 					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, err)
 					resumeReporterAfterInput(opts.Reporter, true)
@@ -612,6 +617,10 @@ func (s *interactiveState) canContinue() bool {
 	return strings.TrimSpace(s.recoverablePrompt) != "" || s.session.PendingPlan() != nil
 }
 
+func (s *interactiveState) hasRecoverablePrompt() bool {
+	return strings.TrimSpace(s.recoverablePrompt) != ""
+}
+
 func (s *interactiveState) workspaceStatus() (workspace.GitStatus, error) {
 	if s == nil || s.runner == nil {
 		return workspace.GitStatus{}, nil
@@ -649,7 +658,9 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	switch fields[0] {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
-		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr)
+		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+			showRecoveryTip: s.hasRecoverablePrompt(),
+		})
 		return interactiveCommandResult{handled: true}, nil
 	case "/continue":
 		prompt, err := s.continuePrompt()
@@ -672,11 +683,13 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	}
 }
 
-func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask) (handled bool, shouldExit bool, err error) {
+func (s *interactiveState) handleActiveCommand(input string, out io.Writer, theme Theme, task *interactiveTask, queuedPrompt string) (handled bool, shouldExit bool, err error) {
 	switch strings.TrimSpace(input) {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
-		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr)
+		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+			queuedInput: queuedPrompt,
+		})
 		return true, false, nil
 	case "/cancel":
 		task.cancel()
@@ -833,11 +846,14 @@ func printPlan(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.E
 	fmt.Fprintln(out)
 }
 
-func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error) {
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
+	if hints.showRecoveryTip {
+		fmt.Fprintln(out, theme.Info(messages.RecoveryHint()))
+	}
 	if plan != nil && len(plan.Steps) > 0 {
 		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
 		fmt.Fprintln(out, theme.Muted(agent.RenderExecutionPlan(plan)))
@@ -845,7 +861,7 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *a
 	fmt.Fprintln(out)
 }
 
-func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error) {
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
@@ -867,7 +883,24 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snaps
 		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
 		fmt.Fprintln(out, theme.Muted(snapshot.Plan))
 	}
+	if preview := queuedInputPreview(hints.queuedInput); preview != "" {
+		fmt.Fprintln(out, theme.Info(messages.StatusQueuedInput(preview)))
+	}
 	fmt.Fprintln(out)
+}
+
+// queuedInputPreview keeps /status compact by collapsing multi-line follow-up
+// input into a single short preview instead of echoing the full queued prompt.
+func queuedInputPreview(input string) string {
+	compacted := strings.Join(strings.Fields(strings.TrimSpace(input)), " ")
+	if compacted == "" {
+		return ""
+	}
+	runes := []rune(compacted)
+	if len(runes) <= 48 {
+		return compacted
+	}
+	return string(runes[:48]) + "..."
 }
 
 func statusPhaseLine(messages i18n.Messages, snapshot TaskSnapshot) string {

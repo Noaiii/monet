@@ -16,6 +16,7 @@ import (
 	"monet/internal/i18n"
 	"monet/internal/llm"
 	"monet/internal/skills"
+	"monet/internal/workspace"
 )
 
 func TestRunInteractiveAllowsQueuedInputWhileWaitingForModel(t *testing.T) {
@@ -200,6 +201,75 @@ func TestStatusPhaseLineShowsPlanStep(t *testing.T) {
 	}
 }
 
+func TestHandleActiveCommandStatusShowsQueuedInputPreview(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	tracker := NewTaskTracker()
+	if err := tracker.WriteEvent(agent.Event{Type: "user_turn"}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &interactiveStubClient{},
+	})
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, messages, tracker)
+
+	var out bytes.Buffer
+	handled, shouldExit, err := state.handleActiveCommand("/status", &out, Theme{}, &interactiveTask{}, "补充第二轮约束")
+	if err != nil {
+		t.Fatalf("handle active command: %v", err)
+	}
+	if !handled || shouldExit {
+		t.Fatalf("unexpected command result: handled=%v shouldExit=%v", handled, shouldExit)
+	}
+
+	want := messages.StatusQueuedInput("补充第二轮约束")
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("missing queued input preview %q in %q", want, out.String())
+	}
+}
+
+func TestPrintActiveStatusShowsQueuedInputPreview(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printActiveStatus(&out, messages, Theme{}, TaskSnapshot{
+		Active: true,
+		Phase:  "model",
+	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+		queuedInput: "补充第二轮约束\n并且顺手补测试",
+	})
+
+	want := messages.StatusQueuedInput("补充第二轮约束 并且顺手补测试")
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("missing queued input preview %q in %q", want, out.String())
+	}
+}
+
+func TestPrintIdleStatusShowsRecoveryHint(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printIdleStatus(&out, messages, Theme{}, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+		showRecoveryTip: true,
+	})
+
+	if !strings.Contains(out.String(), messages.RecoveryHint()) {
+		t.Fatalf("missing recovery hint in %q", out.String())
+	}
+}
+
 type interactiveStubClient struct {
 	delay          time.Duration
 	responses      []llm.Response
@@ -276,4 +346,8 @@ func (r *scriptedReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	return r.buf.Read(p)
+}
+
+func workspaceStatusForTest() workspace.GitStatus {
+	return workspace.GitStatus{}
 }
