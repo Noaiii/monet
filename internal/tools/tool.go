@@ -62,6 +62,7 @@ func Default(opts Options) []Tool {
 		NewReadSkillResourceTool(opts.SkillsDir),
 		NewGitStatusTool(opts.RootDir),
 		NewGitDiffTool(opts.RootDir),
+		NewGitPreparePRTool(opts.RootDir),
 		NewGitAddTool(opts.RootDir),
 		NewGitCommitTool(opts.RootDir),
 		NewApplyPatchTool(opts.RootDir),

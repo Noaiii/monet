@@ -185,6 +185,53 @@ func TestGitCommitRejectsWhenWorkspaceIsRepoSubdirectory(t *testing.T) {
 	}
 }
 
+func TestGitPreparePRSummarizesBranchAgainstMain(t *testing.T) {
+	root := initGitRepoOnBranch(t, "main")
+	writeRepoFile(t, root, "README.md", "base\n")
+	runGitCommand(t, root, "add", "README.md")
+	runGitCommand(t, root, "commit", "-m", "Initial commit")
+
+	runGitCommand(t, root, "checkout", "-b", "feature/tank-game")
+	writeRepoFile(t, root, "game.html", "<html></html>\n")
+	runGitCommand(t, root, "add", "game.html")
+	runGitCommand(t, root, "commit", "-m", "Add tank game scaffold")
+
+	tool := NewGitPreparePRTool(root)
+	out, err := callTool(t, tool, map[string]any{})
+	if err != nil {
+		t.Fatalf("git prepare pr: %v", err)
+	}
+
+	for _, want := range []string{
+		"current_branch: feature/tank-game",
+		"base_branch: main",
+		"Add tank game scaffold",
+		"game.html",
+		"branch looks ready for a PR summary",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in output: %s", want, out)
+		}
+	}
+}
+
+func TestGitPreparePRWarnsOnPrimaryBranch(t *testing.T) {
+	root := initGitRepoOnBranch(t, "main")
+	writeRepoFile(t, root, "README.md", "base\n")
+	runGitCommand(t, root, "add", "README.md")
+	runGitCommand(t, root, "commit", "-m", "Initial commit")
+	writeRepoFile(t, root, "README.md", "changed\n")
+
+	tool := NewGitPreparePRTool(root)
+	out, err := callTool(t, tool, map[string]any{})
+	if err != nil {
+		t.Fatalf("git prepare pr: %v", err)
+	}
+	if !strings.Contains(out, "create a feature branch before preparing a PR") {
+		t.Fatalf("expected primary branch recommendation, got: %s", out)
+	}
+}
+
 func callTool(t *testing.T, tool Tool, input map[string]any) (string, error) {
 	t.Helper()
 
@@ -200,6 +247,16 @@ func initGitRepo(t *testing.T) string {
 
 	root := t.TempDir()
 	runGitCommand(t, root, "init")
+	runGitCommand(t, root, "config", "user.name", "Monet Test")
+	runGitCommand(t, root, "config", "user.email", "monet@example.com")
+	return root
+}
+
+func initGitRepoOnBranch(t *testing.T, branch string) string {
+	t.Helper()
+
+	root := t.TempDir()
+	runGitCommand(t, root, "init", "-b", branch)
 	runGitCommand(t, root, "config", "user.name", "Monet Test")
 	runGitCommand(t, root, "config", "user.email", "monet@example.com")
 	return root

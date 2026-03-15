@@ -10,6 +10,9 @@ func TestDefaultOmitsRunCommandWhenShellDisabled(t *testing.T) {
 	if !hasToolNamed(tools, "ask_user_input") {
 		t.Fatal("ask_user_input should always be registered")
 	}
+	if !hasToolNamed(tools, "git_prepare_pr") {
+		t.Fatal("git_prepare_pr should always be registered")
+	}
 }
 
 func TestDefaultIncludesRunCommandWhenShellEnabled(t *testing.T) {

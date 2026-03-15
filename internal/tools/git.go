@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"monet/internal/llm"
+	"monet/internal/workspace"
 )
 
 const (
@@ -250,6 +251,99 @@ func (t *gitAddTool) Call(ctx context.Context, args json.RawMessage) (string, er
 	return "staged paths: " + strings.Join(paths, ", ") + "\n" + stat, nil
 }
 
+type gitPreparePRTool struct {
+	root string
+}
+
+// NewGitPreparePRTool returns a read-only helper that summarizes the current
+// branch against a likely base branch for PR preparation.
+func NewGitPreparePRTool(root string) Tool {
+	return &gitPreparePRTool{root: root}
+}
+
+func (t *gitPreparePRTool) Definition() llm.ToolDef {
+	return llm.ToolDef{
+		Name:        "git_prepare_pr",
+		Description: "Summarize the current branch, workspace state, and committed diff against a likely base branch for PR preparation.",
+		JSONSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"base_branch": map[string]any{
+					"type":        "string",
+					"description": "Optional explicit base branch, such as main or master.",
+				},
+			},
+		},
+	}
+}
+
+func (t *gitPreparePRTool) Call(ctx context.Context, args json.RawMessage) (string, error) {
+	var input struct {
+		BaseBranch string `json:"base_branch"`
+	}
+	if err := json.Unmarshal(args, &input); err != nil {
+		return "", fmt.Errorf("decode args: %w", err)
+	}
+
+	prefix, err := gitWorkspacePrefix(ctx, t.root)
+	if err != nil {
+		return "", err
+	}
+	if prefix != "" {
+		return "", fmt.Errorf("git_prepare_pr requires the workspace root to be the git repository root")
+	}
+
+	currentBranch, err := runGit(ctx, t.root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	currentBranch = strings.TrimSpace(currentBranch)
+
+	baseBranch := strings.TrimSpace(input.BaseBranch)
+	if baseBranch == "" {
+		baseBranch, err = inferPRBaseBranch(ctx, t.root, currentBranch)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	snapshot, err := workspace.SnapshotGit(t.root)
+	if err != nil {
+		return "", err
+	}
+
+	lines := []string{
+		"current_branch: " + currentBranch,
+		fmt.Sprintf("workspace: staged %d / modified %d / untracked %d", snapshot.Staged, snapshot.Modified, snapshot.Untracked),
+	}
+	if baseBranch == "" {
+		lines = append(lines, "base_branch: [not inferred]")
+	} else {
+		lines = append(lines, "base_branch: "+baseBranch)
+	}
+
+	commitsSinceBase := ""
+	if baseBranch != "" && baseBranch != currentBranch {
+		commitsSinceBase, err = runGit(ctx, t.root, "log", "--oneline", baseBranch+"..HEAD")
+		if err != nil {
+			return "", err
+		}
+		diffStat, err := runGit(ctx, t.root, "diff", "--stat", baseBranch+"...HEAD")
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, "recommendation: "+prPreparationRecommendation(currentBranch, baseBranch, snapshot, commitsSinceBase))
+		lines = append(lines, "commits_since_base:")
+		lines = append(lines, nonEmptyOr(commitsSinceBase, "no commits on this branch yet"))
+		lines = append(lines, "diff_stat:")
+		lines = append(lines, nonEmptyOr(diffStat, "no committed diff against the base branch"))
+		return strings.Join(lines, "\n"), nil
+	}
+
+	lines = append(lines, "recommendation: "+prPreparationRecommendation(currentBranch, baseBranch, snapshot, commitsSinceBase))
+	return strings.Join(lines, "\n"), nil
+}
+
 type gitCommitTool struct {
 	root string
 }
@@ -352,4 +446,68 @@ func gitScopePaths(root string, paths []string) ([]string, error) {
 		return nil, fmt.Errorf("at least one path is required")
 	}
 	return out, nil
+}
+
+func inferPRBaseBranch(ctx context.Context, root, currentBranch string) (string, error) {
+	for _, candidate := range []string{"main", "master"} {
+		if candidate == strings.TrimSpace(currentBranch) {
+			continue
+		}
+		ok, err := gitBranchExists(ctx, root, candidate)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return candidate, nil
+		}
+	}
+	return "", nil
+}
+
+func gitBranchExists(ctx context.Context, root, branch string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = root
+	if err := cmd.Run(); err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, fmt.Errorf("git show-ref failed: %w", err)
+	}
+	return true, nil
+}
+
+func prPreparationRecommendation(currentBranch, baseBranch string, snapshot workspace.GitStatus, commitsSinceBase string) string {
+	switch {
+	case snapshot.Detached || strings.EqualFold(strings.TrimSpace(currentBranch), "head"):
+		return "switch to a named branch before preparing a PR"
+	case isPrimaryGitBranch(currentBranch):
+		return "create a feature branch before preparing a PR"
+	case strings.TrimSpace(baseBranch) == "":
+		return "pick an explicit base branch before preparing a PR"
+	case strings.TrimSpace(commitsSinceBase) == "" && snapshot.Dirty():
+		return "commit or clean the workspace before opening a PR"
+	case strings.TrimSpace(commitsSinceBase) == "":
+		return "create at least one commit on this branch before opening a PR"
+	case snapshot.Dirty():
+		return "the branch has commits, but clean or commit the remaining workspace changes before opening a PR"
+	default:
+		return "branch looks ready for a PR summary"
+	}
+}
+
+func isPrimaryGitBranch(branch string) bool {
+	switch strings.ToLower(strings.TrimSpace(branch)) {
+	case "main", "master":
+		return true
+	default:
+		return false
+	}
+}
+
+func nonEmptyOr(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	return value
 }
