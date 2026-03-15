@@ -1,0 +1,107 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"monet/internal/llm"
+)
+
+func TestSessionIncludesTaskBriefInSystemPrompt(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "done"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	session.PrimeTaskBrief("修复交互输入问题并补测试")
+
+	if _, err := session.RunTurn(context.Background(), "修复交互输入问题并补测试"); err != nil {
+		t.Fatalf("run turn: %v", err)
+	}
+
+	got := client.requests[0].SystemPrompt
+	if !strings.Contains(got, "Active task brief:") {
+		t.Fatalf("missing task brief in system prompt: %s", got)
+	}
+	if !strings.Contains(got, "Objective: 修复交互输入问题并补测试") {
+		t.Fatalf("missing task objective in system prompt: %s", got)
+	}
+}
+
+func TestTaskBriefTracksPendingPlanProgressAndConstraints(t *testing.T) {
+	session := New(Config{}).NewSession()
+	session.PrimeTaskBrief("修复测试并更新文档")
+	session.SetPendingPlan(&ExecutionPlan{
+		Raw: "1. 检查失败测试\n2. 修复代码\n3. 更新文档",
+		Steps: []ExecutionPlanStep{
+			{Title: "检查失败测试", Status: planStatusCompleted, Summary: "确认是输入协调问题"},
+			{Title: "修复代码", Status: planStatusInProgress},
+			{Title: "更新文档", Status: planStatusPending},
+		},
+	})
+	session.PrimeTaskBrief("补上回归测试")
+	session.PrimeTaskBrief("按计划执行")
+
+	brief := session.TaskBrief()
+	if brief == nil {
+		t.Fatal("expected task brief")
+	}
+	if brief.Objective != "修复测试并更新文档" {
+		t.Fatalf("unexpected objective: %+v", brief)
+	}
+	if len(brief.Constraints) != 1 || brief.Constraints[0] != "补上回归测试" {
+		t.Fatalf("unexpected constraints: %+v", brief.Constraints)
+	}
+	if len(brief.Progress) != 1 || !strings.Contains(brief.Progress[0], "检查失败测试") {
+		t.Fatalf("unexpected progress: %+v", brief.Progress)
+	}
+	if brief.NextStep != "2/3 修复代码" {
+		t.Fatalf("unexpected next step: %q", brief.NextStep)
+	}
+
+	session.ClearPendingPlan()
+	brief = session.TaskBrief()
+	if brief.NextStep != "" {
+		t.Fatalf("expected next step to be cleared, got %q", brief.NextStep)
+	}
+	if len(brief.Progress) != 1 {
+		t.Fatalf("expected progress to be preserved, got %+v", brief.Progress)
+	}
+}
+
+func TestTaskBriefPersistsAcrossSnapshotRestore(t *testing.T) {
+	runner := New(Config{})
+	session := runner.NewSession()
+	session.PrimeTaskBrief("实现长任务恢复")
+	session.SetPendingPlan(&ExecutionPlan{
+		Raw: "1. 保存 checkpoint\n2. 恢复任务",
+		Steps: []ExecutionPlanStep{
+			{Title: "保存 checkpoint", Status: planStatusCompleted, Summary: "运行中状态可落盘"},
+			{Title: "恢复任务", Status: planStatusPending},
+		},
+	})
+
+	restored := runner.NewSessionFromState(session.Snapshot())
+	brief := restored.TaskBrief()
+	if brief == nil {
+		t.Fatal("expected restored task brief")
+	}
+	if brief.Objective != "实现长任务恢复" {
+		t.Fatalf("unexpected objective: %+v", brief)
+	}
+	if len(brief.Progress) != 1 || !strings.Contains(brief.Progress[0], "保存 checkpoint") {
+		t.Fatalf("unexpected restored progress: %+v", brief.Progress)
+	}
+	if brief.NextStep != "2/2 恢复任务" {
+		t.Fatalf("unexpected restored next step: %q", brief.NextStep)
+	}
+}

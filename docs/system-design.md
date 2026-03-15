@@ -232,6 +232,7 @@
 
 - 保留最近若干消息
 - 把更早历史汇总成 `conversation_summary`
+- 额外维护结构化 `task_brief`，稳定记录目标、约束、进展、风险和下一步
 - 可落盘到 session 文件并恢复
 - 交互层额外保存 recoverable prompt、排队输入和 recoverable plan，减少长任务异常退出后的损失
 
@@ -263,6 +264,7 @@
 - `/pause` 会通过取消当前子任务来让任务停在可恢复边界，同时保留本地排队的补充输入
 - `/status` 直接读取 session 已累计 usage，给出当前会话级 token 可见性
 - `/status` 会额外读取当前工作区的 Git 快照，展示分支和 dirty summary
+- `/status` 会读取 session 的 `task_brief`，展示当前任务目标和下一步
 - TaskTracker 会保留当前阶段投影，让 `/status` 明确显示是在等模型、跑工具还是整理回答
 - 交互层会把本地排队中的补充输入和可恢复提示作为展示 hint 注入 `/status`，避免用户误判“输入是否记住”
 - 失败摘要会结合工具类型和错误原因推断“是否未落地任何改动”，降低用户误判

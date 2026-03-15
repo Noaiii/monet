@@ -269,7 +269,7 @@ func TestPrintActiveStatusShowsQueuedInputPreview(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printActiveStatus(&out, messages, Theme{}, TaskSnapshot{
+	printActiveStatus(&out, messages, Theme{}, nil, TaskSnapshot{
 		Active: true,
 		Phase:  "model",
 	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
@@ -289,7 +289,7 @@ func TestPrintIdleStatusShowsRecoveryHint(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printIdleStatus(&out, messages, Theme{}, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+	printIdleStatus(&out, messages, Theme{}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
 		showRecoveryTip: true,
 	})
 
@@ -305,7 +305,7 @@ func TestPrintIdleStatusShowsQueuedInputPreview(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printIdleStatus(&out, messages, Theme{}, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+	printIdleStatus(&out, messages, Theme{}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
 		queuedInput: "补充第二轮约束\n并且顺手补测试",
 	})
 
@@ -402,6 +402,29 @@ func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
 	}
 }
 
+func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printActiveStatus(&out, messages, Theme{}, &agent.TaskBrief{
+		Objective: "修复长任务恢复问题",
+		NextStep:  "2/3 持久化运行中状态",
+	}, TaskSnapshot{
+		Active: true,
+		Phase:  "model",
+	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
+
+	if !strings.Contains(out.String(), messages.StatusTaskObjective("修复长任务恢复问题")) {
+		t.Fatalf("missing task objective in %q", out.String())
+	}
+	if !strings.Contains(out.String(), messages.StatusTaskNextStep("2/3 持久化运行中状态")) {
+		t.Fatalf("missing next step in %q", out.String())
+	}
+}
+
 func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
@@ -433,6 +456,9 @@ func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	}
 	if state.session.PendingPlan() == nil || len(state.session.PendingPlan().Steps) != 2 {
 		t.Fatalf("expected recoverable plan to be restored, got %+v", state.session.PendingPlan())
+	}
+	if state.session.TaskBrief() == nil || state.session.TaskBrief().Objective != "继续修复" {
+		t.Fatalf("expected recoverable prompt to prime task brief, got %+v", state.session.TaskBrief())
 	}
 }
 

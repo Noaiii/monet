@@ -84,6 +84,7 @@ type Session struct {
 	systemAdditionOrder []string
 	systemAdditions     map[string]string
 	pendingPlan         *ExecutionPlan
+	taskBrief           *TaskBrief
 	approver            policy.Approver
 	lastTurnUsage       llm.Usage
 	cumulativeUsage     llm.Usage
@@ -95,6 +96,7 @@ type SessionState struct {
 	SystemAdditionOrder []string          `json:"system_addition_order"`
 	SystemAdditions     map[string]string `json:"system_additions"`
 	PendingPlan         *ExecutionPlan    `json:"pending_plan,omitempty"`
+	TaskBrief           *TaskBrief        `json:"task_brief,omitempty"`
 	CumulativeUsage     llm.Usage         `json:"cumulative_usage,omitempty"`
 }
 
@@ -135,7 +137,8 @@ func (a *Agent) NewSessionFromState(state SessionState) *Session {
 	session.messages = cloneMessages(state.Messages)
 	session.systemAdditionOrder = append([]string(nil), state.SystemAdditionOrder...)
 	session.systemAdditions = cloneStringMap(state.SystemAdditions)
-	session.pendingPlan = cloneExecutionPlan(state.PendingPlan)
+	session.taskBrief = cloneTaskBrief(state.TaskBrief)
+	session.SetPendingPlan(state.PendingPlan)
 	session.cumulativeUsage = state.CumulativeUsage
 	if session.systemAdditions == nil {
 		session.systemAdditions = make(map[string]string)
@@ -154,6 +157,8 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("prompt is empty")
 	}
 
+	intent := detectPlanIntent(prompt, s.pendingPlan != nil)
+	s.PrimeTaskBrief(prompt)
 	s.turn++
 	s.recordEvent(Event{
 		Type:    "user_turn",
@@ -167,12 +172,13 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 		Content: prompt,
 	})
 
-	result, nextMessages, turnUsage, err := s.runTurnWithPlanning(ctx, prompt, messages, s.systemPrompt())
+	result, nextMessages, turnUsage, err := s.runTurnWithPlanning(ctx, prompt, messages, s.systemPrompt(), intent)
 	s.lastTurnUsage = turnUsage
 	if !turnUsage.IsZero() {
 		s.cumulativeUsage = s.cumulativeUsage.Add(turnUsage)
 	}
 	if err != nil {
+		ensureTaskBrief(&s.taskBrief).recordFailure(err)
 		s.recordEvent(Event{
 			Type:            "turn_error",
 			Turn:            s.turn,
@@ -186,6 +192,12 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 	}
 
 	s.messages = nextMessages
+	if s.taskBrief != nil {
+		s.taskBrief.clearRisks()
+		if s.pendingPlan == nil {
+			s.taskBrief.syncPlan(nil)
+		}
+	}
 	s.compactHistory()
 	s.recordEvent(Event{
 		Type:            "turn_complete",
@@ -241,17 +253,21 @@ func (s *Session) Snapshot() SessionState {
 		SystemAdditionOrder: append([]string(nil), s.systemAdditionOrder...),
 		SystemAdditions:     cloneStringMap(s.systemAdditions),
 		PendingPlan:         cloneExecutionPlan(s.pendingPlan),
+		TaskBrief:           cloneTaskBrief(s.taskBrief),
 		CumulativeUsage:     s.cumulativeUsage,
 	}
 }
 
 func (s *Session) systemPrompt() string {
 	base := s.agent.systemPrompt()
-	if len(s.systemAdditions) == 0 {
+	if len(s.systemAdditions) == 0 && strings.TrimSpace(renderTaskBrief(s.taskBrief)) == "" {
 		return base
 	}
 
 	var additions []string
+	if rendered := renderTaskBrief(s.taskBrief); rendered != "" {
+		additions = append(additions, rendered)
+	}
 	for _, key := range s.systemAdditionOrder {
 		addition, ok := s.systemAdditions[key]
 		if ok && strings.TrimSpace(addition) != "" {
@@ -311,11 +327,21 @@ func (s *Session) PendingPlan() *ExecutionPlan {
 	return cloneExecutionPlan(s.pendingPlan)
 }
 
+func (s *Session) TaskBrief() *TaskBrief {
+	if s == nil {
+		return nil
+	}
+	return cloneTaskBrief(s.taskBrief)
+}
+
 func (s *Session) ClearPendingPlan() {
 	if s == nil {
 		return
 	}
 	s.pendingPlan = nil
+	if s.taskBrief != nil {
+		s.taskBrief.syncPlan(nil)
+	}
 }
 
 // SetPendingPlan replaces the session's recoverable execution plan snapshot.
@@ -324,6 +350,9 @@ func (s *Session) SetPendingPlan(plan *ExecutionPlan) {
 		return
 	}
 	s.pendingPlan = cloneExecutionPlan(plan)
+	if s.pendingPlan != nil || s.taskBrief != nil {
+		ensureTaskBrief(&s.taskBrief).syncPlan(s.pendingPlan)
+	}
 }
 
 func (s *Session) SkipNextPendingPlanStep() (ExecutionPlanStep, error) {
@@ -338,6 +367,9 @@ func (s *Session) SkipNextPendingPlanStep() (ExecutionPlanStep, error) {
 
 	s.pendingPlan.Steps[index].Status = planStatusSkipped
 	s.pendingPlan.Steps[index].Summary = "skipped by user"
+	if s.taskBrief != nil {
+		s.taskBrief.syncPlan(s.pendingPlan)
+	}
 	return s.pendingPlan.Steps[index], nil
 }
 
@@ -364,11 +396,23 @@ func (s *Session) MovePendingPlanStep(from, to int) error {
 	}
 	s.pendingPlan.Steps = steps
 	s.pendingPlan.Raw = RenderExecutionPlan(s.pendingPlan)
+	if s.taskBrief != nil {
+		s.taskBrief.syncPlan(s.pendingPlan)
+	}
 	return nil
 }
 
-func (s *Session) runTurnWithPlanning(ctx context.Context, prompt string, messages []llm.Message, systemPrompt string) (string, []llm.Message, llm.Usage, error) {
-	intent := detectPlanIntent(prompt, s.pendingPlan != nil)
+func (s *Session) PrimeTaskBrief(prompt string) {
+	if s == nil {
+		return
+	}
+	ensureTaskBrief(&s.taskBrief).prime(prompt, s.pendingPlan != nil, detectPlanIntent(prompt, s.pendingPlan != nil))
+	if s.pendingPlan != nil {
+		s.taskBrief.syncPlan(s.pendingPlan)
+	}
+}
+
+func (s *Session) runTurnWithPlanning(ctx context.Context, prompt string, messages []llm.Message, systemPrompt string, intent planIntent) (string, []llm.Message, llm.Usage, error) {
 	if !intent.enabled {
 		return s.runWithMessages(ctx, messages, systemPrompt, runOptions{
 			AllowStreaming:        s.agent.enableStreaming,
@@ -404,7 +448,7 @@ func (s *Session) runTurnWithPlanning(ctx context.Context, prompt string, messag
 		Role:    "assistant",
 		Content: plan.Raw,
 	})
-	s.pendingPlan = cloneExecutionPlan(plan)
+	s.SetPendingPlan(plan)
 
 	if intent.planOnly {
 		return plan.Raw, plannedMessages, usage, nil
@@ -643,6 +687,13 @@ func (a *Agent) systemPrompt() string {
 		return base
 	}
 	return base + "\n" + a.outputLanguageInstruction
+}
+
+func renderTaskBrief(brief *TaskBrief) string {
+	if brief == nil {
+		return ""
+	}
+	return strings.TrimSpace(brief.render())
 }
 
 func cloneMessages(in []llm.Message) []llm.Message {

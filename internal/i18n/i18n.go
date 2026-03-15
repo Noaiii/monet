@@ -96,6 +96,8 @@ type catalog struct {
 	noActiveTask                     string
 	statusHeader                     string
 	statusUsageSummary               func(int, int, int) string
+	statusTaskObjective              func(string) string
+	statusTaskNextStep               func(string) string
 	statusPhaseWaitingModel          string
 	statusPhasePlanning              string
 	statusPhaseRunning               string
@@ -273,6 +275,8 @@ var catalogs = map[string]catalog{
 				sessionTotal,
 			)
 		},
+		statusTaskObjective:     func(objective string) string { return "当前任务目标: " + objective },
+		statusTaskNextStep:      func(next string) string { return "下一步: " + next },
 		statusPhaseWaitingModel: "当前阶段: 正在等待模型响应",
 		statusPhasePlanning:     "当前阶段: 正在生成或调整计划",
 		statusPhaseRunning:      "当前阶段: 任务进行中",
@@ -462,6 +466,8 @@ var catalogs = map[string]catalog{
 				sessionTotal,
 			)
 		},
+		statusTaskObjective:     func(objective string) string { return "Task objective: " + objective },
+		statusTaskNextStep:      func(next string) string { return "Next step: " + next },
 		statusPhaseWaitingModel: "Current phase: waiting for the model response",
 		statusPhasePlanning:     "Current phase: generating or revising the plan",
 		statusPhaseRunning:      "Current phase: task is still running",
@@ -859,6 +865,14 @@ func (m Messages) StatusHeader() string {
 
 func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) string {
 	return m.catalog().statusUsageSummary(sessionIn, sessionOut, sessionTotal)
+}
+
+func (m Messages) StatusTaskObjective(objective string) string {
+	return m.catalog().statusTaskObjective(objective)
+}
+
+func (m Messages) StatusTaskNextStep(next string) string {
+	return m.catalog().statusTaskNextStep(next)
 }
 
 func (m Messages) StatusPhaseWaitingModel() string {

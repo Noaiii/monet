@@ -340,7 +340,7 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 
 	for index := startIndex; index < len(plan.Steps); index++ {
 		plan.Steps[index].Status = planStatusInProgress
-		s.pendingPlan = cloneExecutionPlan(plan)
+		s.SetPendingPlan(plan)
 		s.recordEvent(Event{
 			Type:      "plan_step_started",
 			Turn:      s.turn,
@@ -366,14 +366,14 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 		if err != nil {
 			plan.Steps[index].Status = planStatusFailed
 			plan.Steps[index].Summary = summarizePlanStep(stepResult)
-			s.pendingPlan = cloneExecutionPlan(plan)
+			s.SetPendingPlan(plan)
 			return "", nil, totalUsage, fmt.Errorf("plan step %d/%d (%s): %w", index+1, len(plan.Steps), plan.Steps[index].Title, err)
 		}
 
 		messages = nextMessages
 		plan.Steps[index].Status = planStatusCompleted
 		plan.Steps[index].Summary = summarizePlanStep(stepResult)
-		s.pendingPlan = cloneExecutionPlan(plan)
+		s.SetPendingPlan(plan)
 		s.recordEvent(Event{
 			Type:      "plan_step_completed",
 			Turn:      s.turn,
@@ -395,11 +395,12 @@ func (s *Session) executePlan(ctx context.Context, messages []llm.Message, syste
 	})
 	totalUsage = totalUsage.Add(usage)
 	if err != nil {
-		s.pendingPlan = cloneExecutionPlan(plan)
+		s.SetPendingPlan(plan)
 		return "", nil, totalUsage, err
 	}
 
-	s.pendingPlan = nil
+	s.SetPendingPlan(plan)
+	s.ClearPendingPlan()
 	return result, nextMessages, totalUsage, nil
 }
 

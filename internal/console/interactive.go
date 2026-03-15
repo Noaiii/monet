@@ -131,6 +131,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 					state.clearDeferredQueuedPrompt()
 				}
 				state.setRecoverablePrompt(nextTask)
+				state.session.PrimeTaskBrief(nextTask)
 				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 					return err
 				}
@@ -220,6 +221,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 					fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskContinuingQueuedInput()))
 					fmt.Fprintln(opts.Out)
 					state.setRecoverablePrompt(followUp)
+					state.session.PrimeTaskBrief(followUp)
 					if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 						return err
 					}
@@ -351,6 +353,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 			prompt = command.prompt
 		}
 		state.setRecoverablePrompt(prompt)
+		state.session.PrimeTaskBrief(prompt)
 		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 			return err
 		}
@@ -373,6 +376,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 				return nil
 			}
 			state.setRecoverablePrompt(prompt)
+			state.session.PrimeTaskBrief(prompt)
 			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 				return err
 			}
@@ -624,6 +628,7 @@ func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialS
 	if session == nil {
 		session = runner.NewSession()
 	}
+	session.PrimeTaskBrief(runtime.RecoverablePrompt)
 	if runtime.RecoverablePlan != nil {
 		session.SetPendingPlan(runtime.RecoverablePlan)
 	}
@@ -794,7 +799,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	switch fields[0] {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
-		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+		printIdleStatus(out, s.messages, theme, s.session.TaskBrief(), s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
 			queuedInput:     s.queuedStatusInput(),
 			showRecoveryTip: s.canContinue(),
 		})
@@ -828,7 +833,7 @@ func (s *interactiveState) handleActiveCommand(input string, out io.Writer, them
 	switch strings.TrimSpace(input) {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
-		printActiveStatus(out, s.messages, theme, snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+		printActiveStatus(out, s.messages, theme, s.session.TaskBrief(), snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
 			queuedInput: s.queuedStatusInput(),
 		})
 		return true, false, nil
@@ -995,11 +1000,12 @@ func printPlan(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.E
 	fmt.Fprintln(out)
 }
 
-func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.ExecutionPlan, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief, plan *agent.ExecutionPlan, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
+	printTaskBriefStatus(out, messages, theme, brief)
 	if hints.showRecoveryTip {
 		fmt.Fprintln(out, theme.Info(messages.RecoveryHint()))
 	}
@@ -1013,10 +1019,11 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *a
 	fmt.Fprintln(out)
 }
 
-func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
+	printTaskBriefStatus(out, messages, theme, brief)
 	if !snapshot.Active {
 		fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 		fmt.Fprintln(out)
@@ -1039,6 +1046,18 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, snaps
 		fmt.Fprintln(out, theme.Info(messages.StatusQueuedInput(preview)))
 	}
 	fmt.Fprintln(out)
+}
+
+func printTaskBriefStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief) {
+	if brief == nil {
+		return
+	}
+	if objective := strings.TrimSpace(brief.Objective); objective != "" {
+		fmt.Fprintln(out, theme.Info(messages.StatusTaskObjective(objective)))
+	}
+	if nextStep := strings.TrimSpace(brief.NextStep); nextStep != "" {
+		fmt.Fprintln(out, theme.Muted(messages.StatusTaskNextStep(nextStep)))
+	}
 }
 
 // queuedInputPreview keeps /status compact by collapsing multi-line follow-up
