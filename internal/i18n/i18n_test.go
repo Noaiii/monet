@@ -53,11 +53,20 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.TaskInputQueued(); got != "已记录补充输入，本轮结束后继续处理。" {
 		t.Fatalf("unexpected queued task input text: %q", got)
 	}
+	if got := msgs.TaskPauseRequested(); got != "正在暂停当前任务..." {
+		t.Fatalf("unexpected pause requested text: %q", got)
+	}
+	if got := msgs.TaskPaused(); got != "当前任务已暂停。" {
+		t.Fatalf("unexpected paused text: %q", got)
+	}
 	if got := msgs.TaskContinuingQueuedInput(); got != "继续处理刚才记录的补充输入..." {
 		t.Fatalf("unexpected continue queued input text: %q", got)
 	}
 	if got := msgs.TaskQueuedInputDroppedAfterError(); got != "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。" {
 		t.Fatalf("unexpected dropped queued input text: %q", got)
+	}
+	if got := msgs.TaskQueuedInputPreserved(); got != "已保留排队中的补充输入，继续时会在当前轮后处理。" {
+		t.Fatalf("unexpected preserved queued input text: %q", got)
 	}
 	if got := msgs.NoRetryAvailable(); got != "当前没有可重试的请求。" {
 		t.Fatalf("unexpected no retry text: %q", got)

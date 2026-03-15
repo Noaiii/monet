@@ -75,9 +75,12 @@ type catalog struct {
 	taskBusyUseCommands              string
 	taskCancellationRequested        string
 	taskCancelled                    string
+	taskPauseRequested               string
+	taskPaused                       string
 	taskInputQueued                  string
 	taskContinuingQueuedInput        string
 	taskQueuedInputDroppedAfterError string
+	taskQueuedInputPreserved         string
 	taskToolFailureContinuing        string
 	noRetryAvailable                 string
 	noContinuableTask                string
@@ -126,6 +129,7 @@ var catalogs = map[string]catalog{
 			"/status 查看当前运行状态",
 			"/continue 继续当前计划或恢复最近失败任务",
 			"/retry  原样重试最近失败任务",
+			"/pause 暂停当前运行中的任务",
 			"/cancel 取消当前运行中的任务",
 			"/plan show         查看当前计划",
 			"/plan run          继续执行当前计划",
@@ -227,13 +231,16 @@ var catalogs = map[string]catalog{
 		choiceInputRetry:                 "无效选择，请重新输入编号、ID 或标签。",
 		choiceSelected:                   func(label string) string { return "已选择: " + label },
 		choiceRequiredNonInteractive:     "当前操作需要用户选择；请在交互模式下运行",
-		taskControlHint:                  "任务执行中，可输入 /status 查看进度，/cancel 取消当前任务，或直接输入补充约束排队到下一轮。",
-		taskBusyUseCommands:              "当前任务仍在执行，请使用 /status、/cancel，或直接输入补充约束。",
+		taskControlHint:                  "任务执行中，可输入 /status 查看进度，/pause 暂停，/cancel 取消，或直接输入补充约束排队到下一轮。",
+		taskBusyUseCommands:              "当前任务仍在执行，请使用 /status、/pause、/cancel，或直接输入补充约束。",
 		taskCancellationRequested:        "正在取消当前任务...",
 		taskCancelled:                    "当前任务已取消。",
+		taskPauseRequested:               "正在暂停当前任务...",
+		taskPaused:                       "当前任务已暂停。",
 		taskInputQueued:                  "已记录补充输入，本轮结束后继续处理。",
 		taskContinuingQueuedInput:        "继续处理刚才记录的补充输入...",
 		taskQueuedInputDroppedAfterError: "本轮失败，未自动继续刚才排队的补充输入；如需继续，请重新发送。",
+		taskQueuedInputPreserved:         "已保留排队中的补充输入，继续时会在当前轮后处理。",
 		taskToolFailureContinuing:        "工具执行失败，但当前任务仍在继续。",
 		noRetryAvailable:                 "当前没有可重试的请求。",
 		noContinuableTask:                "当前没有可继续的任务或计划。",
@@ -301,6 +308,7 @@ var catalogs = map[string]catalog{
 			"/status Show current running status",
 			"/continue Continue the current plan or the most recent failed task",
 			"/retry  Retry the most recent failed task as-is",
+			"/pause Pause the current running task",
 			"/cancel Cancel the current running task",
 			"/plan show         Show the current plan",
 			"/plan run          Continue the current plan",
@@ -402,13 +410,16 @@ var catalogs = map[string]catalog{
 		choiceInputRetry:                 "Invalid choice. Enter the number, ID, or label again.",
 		choiceSelected:                   func(label string) string { return "Selected: " + label },
 		choiceRequiredNonInteractive:     "this action requires a user choice; rerun in interactive mode",
-		taskControlHint:                  "Task is running. Enter /status for progress, /cancel to stop it, or type follow-up constraints for the next turn.",
-		taskBusyUseCommands:              "A task is still running. Use /status, /cancel, or type follow-up constraints.",
+		taskControlHint:                  "Task is running. Enter /status for progress, /pause to stop for now, /cancel to stop it, or type follow-up constraints for the next turn.",
+		taskBusyUseCommands:              "A task is still running. Use /status, /pause, /cancel, or type follow-up constraints.",
 		taskCancellationRequested:        "Cancelling the current task...",
 		taskCancelled:                    "The current task was cancelled.",
+		taskPauseRequested:               "Pausing the current task...",
+		taskPaused:                       "The current task was paused.",
 		taskInputQueued:                  "Queued your follow-up input for the next turn.",
 		taskContinuingQueuedInput:        "Continuing with the queued follow-up input...",
 		taskQueuedInputDroppedAfterError: "The turn failed, so the queued follow-up input was not run automatically. Send it again if you still want to continue.",
+		taskQueuedInputPreserved:         "Kept the queued follow-up input; it will run after you continue the current turn.",
 		taskToolFailureContinuing:        "The tool failed, but the current task is still continuing.",
 		noRetryAvailable:                 "There is no recent failed task to retry.",
 		noContinuableTask:                "There is no task or plan to continue.",
@@ -738,6 +749,14 @@ func (m Messages) TaskCancelled() string {
 	return m.catalog().taskCancelled
 }
 
+func (m Messages) TaskPauseRequested() string {
+	return m.catalog().taskPauseRequested
+}
+
+func (m Messages) TaskPaused() string {
+	return m.catalog().taskPaused
+}
+
 func (m Messages) TaskInputQueued() string {
 	return m.catalog().taskInputQueued
 }
@@ -748,6 +767,10 @@ func (m Messages) TaskContinuingQueuedInput() string {
 
 func (m Messages) TaskQueuedInputDroppedAfterError() string {
 	return m.catalog().taskQueuedInputDroppedAfterError
+}
+
+func (m Messages) TaskQueuedInputPreserved() string {
+	return m.catalog().taskQueuedInputPreserved
 }
 
 func (m Messages) TaskToolFailureContinuing() string {

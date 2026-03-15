@@ -234,6 +234,32 @@ func TestHandleActiveCommandStatusShowsQueuedInputPreview(t *testing.T) {
 	}
 }
 
+func TestHandleCommandPauseWhenIdleReportsNoActiveTask(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &interactiveStubClient{},
+	})
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, messages, nil)
+
+	var out bytes.Buffer
+	result, err := state.handleCommand("/pause", &out, Theme{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.handled {
+		t.Fatalf("expected /pause to be handled, got %+v", result)
+	}
+	if !strings.Contains(out.String(), messages.NoActiveTask()) {
+		t.Fatalf("missing no active task message in %q", out.String())
+	}
+}
+
 func TestPrintActiveStatusShowsQueuedInputPreview(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
@@ -270,6 +296,110 @@ func TestPrintIdleStatusShowsRecoveryHint(t *testing.T) {
 	}
 }
 
+func TestPrintIdleStatusShowsQueuedInputPreview(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printIdleStatus(&out, messages, Theme{}, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+		queuedInput: "补充第二轮约束\n并且顺手补测试",
+	})
+
+	want := messages.StatusQueuedInput("补充第二轮约束 并且顺手补测试")
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("missing queued input preview %q in %q", want, out.String())
+	}
+}
+
+func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	theme, err := NewTheme("never", "default", false)
+	if err != nil {
+		t.Fatalf("new theme: %v", err)
+	}
+
+	client := &interactiveStubClient{
+		delay: 300 * time.Millisecond,
+		responses: []llm.Response{
+			{Content: "恢复后第一轮完成"},
+			{Content: "第二轮完成"},
+		},
+		requestStarted: make(chan int, 4),
+	}
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	source := newScriptedReader()
+	source.Append("先做第一轮\n")
+
+	buffered := bufio.NewReader(source)
+	input := &SharedLineInput{
+		reader:          buffered,
+		lineInput:       NewBufferedLineInput(buffered),
+		file:            openTempTTYLikeFile(t),
+		stdinIsTerminal: true,
+		lease:           make(chan struct{}, 1),
+		ready: func(*os.File) bool {
+			return source.Ready()
+		},
+	}
+	input.lease <- struct{}{}
+
+	go func() {
+		<-client.requestStarted
+		source.Append("补充第二轮约束\n")
+		source.Append("/pause\n")
+		time.Sleep(200 * time.Millisecond)
+		source.Append("/continue\n")
+		<-client.requestStarted
+		<-client.requestStarted
+		source.Close()
+	}()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	err = RunInteractive(context.Background(), InteractiveOptions{
+		Runner:          runner,
+		SkillStore:      skills.NewStore(filepath.Join(t.TempDir(), "skills")),
+		SessionFile:     "",
+		Messages:        messages,
+		Theme:           theme,
+		Input:           input,
+		StdinIsTerminal: true,
+		Out:             &stdout,
+		ErrOut:          &stderr,
+	})
+	if err != nil {
+		t.Fatalf("run interactive: %v", err)
+	}
+
+	rendered := stdout.String()
+	for _, want := range []string{
+		messages.TaskPauseRequested(),
+		messages.TaskPaused(),
+		messages.TaskQueuedInputPreserved(),
+		messages.RecoveryHint(),
+		messages.TaskContinuingQueuedInput(),
+		"恢复后第一轮完成",
+		"第二轮完成",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("missing %q in output: %q", want, rendered)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+}
+
 type interactiveStubClient struct {
 	delay          time.Duration
 	responses      []llm.Response
@@ -278,7 +408,11 @@ type interactiveStubClient struct {
 	requests       []llm.Request
 }
 
-func (c *interactiveStubClient) Create(_ context.Context, req llm.Request) (llm.Response, error) {
+func (c *interactiveStubClient) Create(ctx context.Context, req llm.Request) (llm.Response, error) {
+	return c.create(ctx, req)
+}
+
+func (c *interactiveStubClient) create(ctx context.Context, req llm.Request) (llm.Response, error) {
 	c.mu.Lock()
 	c.requests = append(c.requests, req)
 	requestCount := len(c.requests)
@@ -288,7 +422,13 @@ func (c *interactiveStubClient) Create(_ context.Context, req llm.Request) (llm.
 		c.requestStarted <- requestCount
 	}
 	if c.delay > 0 {
-		time.Sleep(c.delay)
+		timer := time.NewTimer(c.delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return llm.Response{}, ctx.Err()
+		}
 	}
 	if len(c.responses) == 0 {
 		return llm.Response{}, nil

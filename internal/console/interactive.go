@@ -39,21 +39,44 @@ type interactiveTaskResult struct {
 	err    error
 }
 
+type taskStopMode string
+
+const (
+	taskStopNone   taskStopMode = ""
+	taskStopCancel taskStopMode = "cancel"
+	taskStopPause  taskStopMode = "pause"
+	taskStopExit   taskStopMode = "exit"
+)
+
 type interactiveTask struct {
 	prompt      string
 	cancel      context.CancelFunc
 	done        chan interactiveTaskResult
 	stopWaiting func()
+	stopMode    taskStopMode
 }
 
 type interactiveCommandResult struct {
-	handled bool
-	prompt  string
+	handled           bool
+	prompt            string
+	resumeQueuedInput bool
 }
 
 type statusDisplayHints struct {
 	queuedInput     string
 	showRecoveryTip bool
+}
+
+func (t *interactiveTask) requestStop(mode taskStopMode) {
+	if t == nil {
+		return
+	}
+	if t.stopMode == taskStopNone {
+		t.stopMode = mode
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
 }
 
 // RunInteractive owns the interactive session loop so cmd/monet can stay an
@@ -95,7 +118,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				return fmt.Errorf("read interactive input: %w", err)
 			}
 
-			nextTask, shouldReturn, err := handleIdleInteractiveInput(state, opts.SessionFile, opts.Messages, opts.Theme, strings.TrimSpace(line), opts.Out, opts.ErrOut)
+			nextTask, shouldReturn, resumeQueuedInput, err := handleIdleInteractiveInput(state, opts.SessionFile, opts.Messages, opts.Theme, strings.TrimSpace(line), opts.Out, opts.ErrOut)
 			if err != nil {
 				return err
 			}
@@ -105,7 +128,12 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 			if nextTask != "" {
 				activeTask = startInteractiveTask(ctx, state, nextTask, opts.Reporter, opts.Out, opts.Messages, opts.Theme)
 				exitOnTask = false
-				queuedPrompt = ""
+				if resumeQueuedInput {
+					queuedPrompt = state.takeDeferredQueuedPrompt()
+				} else {
+					state.clearDeferredQueuedPrompt()
+					queuedPrompt = ""
+				}
 				fmt.Fprintln(opts.Out, opts.Theme.Muted(opts.Messages.TaskControlHint()))
 				fmt.Fprintln(opts.Out)
 			}
@@ -132,9 +160,23 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 			if result.err != nil {
 				state.setRecoverablePrompt(finishedTask.prompt)
 				if errors.Is(result.err, context.Canceled) {
-					fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskCancelled()))
-					printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
-					fmt.Fprintln(opts.Out)
+					switch finishedTask.stopMode {
+					case taskStopPause:
+						if strings.TrimSpace(queuedPrompt) != "" {
+							state.setDeferredQueuedPrompt(queuedPrompt)
+							queuedPrompt = ""
+							fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskQueuedInputPreserved()))
+						}
+						fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskPaused()))
+						printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
+						fmt.Fprintln(opts.Out)
+					case taskStopExit:
+						queuedPrompt = ""
+					default:
+						fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskCancelled()))
+						printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
+						fmt.Fprintln(opts.Out)
+					}
 				} else if opts.Reporter == nil {
 					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, result.err)
 					printRecoveryHint(opts.ErrOut, opts.Messages, opts.Theme, state)
@@ -344,47 +386,47 @@ func saveInteractiveSession(path string, state *interactiveState) error {
 	return sessionstore.Save(path, sessionstore.StateFromSession(state.session, state.activeSkillSlice()))
 }
 
-func handleIdleInteractiveInput(state *interactiveState, sessionFile string, messages i18n.Messages, theme Theme, input string, out io.Writer, errOut io.Writer) (string, bool, error) {
+func handleIdleInteractiveInput(state *interactiveState, sessionFile string, messages i18n.Messages, theme Theme, input string, out io.Writer, errOut io.Writer) (string, bool, bool, error) {
 	if input == "" {
-		return "", false, nil
+		return "", false, false, nil
 	}
 
 	switch input {
 	case "/exit", "/quit":
 		if err := saveInteractiveSession(sessionFile, state); err != nil {
-			return "", false, err
+			return "", false, false, err
 		}
-		return "", true, nil
+		return "", true, false, nil
 	case "/help":
 		printInteractiveHelp(out, messages)
-		return "", false, nil
+		return "", false, false, nil
 	case "/clear":
 		state.resetSession()
 		if err := saveInteractiveSession(sessionFile, state); err != nil {
-			return "", false, err
+			return "", false, false, err
 		}
 		fmt.Fprintln(out, messages.SessionCleared())
 		fmt.Fprintln(out)
-		return "", false, nil
+		return "", false, false, nil
 	}
 
 	command, err := state.handleCommand(input, out, theme)
 	if err != nil {
 		printInteractiveError(errOut, messages, theme, err)
-		return "", false, nil
+		return "", false, false, nil
 	}
 	if command.handled {
 		if err := saveInteractiveSession(sessionFile, state); err != nil {
-			return "", false, err
+			return "", false, false, err
 		}
-		return "", false, nil
+		return "", false, false, nil
 	}
 
 	prompt := input
 	if strings.TrimSpace(command.prompt) != "" {
 		prompt = command.prompt
 	}
-	return prompt, false, nil
+	return prompt, false, command.resumeQueuedInput, nil
 }
 
 func finishInteractiveTask(task *interactiveTask, reporter *EventReporter) {
@@ -472,8 +514,9 @@ func startInteractiveTask(ctx context.Context, state *interactiveState, prompt s
 	}
 
 	go func() {
-		// Keep each task isolated behind its own cancellable context so /cancel and
-		// Ctrl-C can stop the active turn without tearing down the whole CLI state.
+		// Keep each task isolated behind its own cancellable context so /pause,
+		// /cancel, and Ctrl-C can stop the active turn without tearing down the
+		// whole CLI state.
 		result, err := state.session.RunTurn(taskCtx, prompt)
 		task.done <- interactiveTaskResult{
 			result: result,
@@ -540,9 +583,10 @@ type interactiveState struct {
 	activeSkillList []string
 	// recoverablePrompt remembers the last prompt that can be safely reissued
 	// after a failure or user-triggered cancellation.
-	recoverablePrompt string
-	messages          i18n.Messages
-	tracker           *TaskTracker
+	recoverablePrompt    string
+	deferredQueuedPrompt string
+	messages             i18n.Messages
+	tracker              *TaskTracker
 }
 
 func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialSkills []skills.Skill, initialSession *agent.Session, messages i18n.Messages, tracker *TaskTracker) *interactiveState {
@@ -569,6 +613,7 @@ func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialS
 func (s *interactiveState) resetSession() {
 	s.session = s.runner.NewSession()
 	s.clearRecoverablePrompt()
+	s.clearDeferredQueuedPrompt()
 	s.syncSkillPrompt()
 }
 
@@ -613,12 +658,30 @@ func (s *interactiveState) clearRecoverablePrompt() {
 	s.recoverablePrompt = ""
 }
 
+func (s *interactiveState) setDeferredQueuedPrompt(prompt string) {
+	s.deferredQueuedPrompt = strings.TrimSpace(prompt)
+}
+
+func (s *interactiveState) takeDeferredQueuedPrompt() string {
+	prompt := strings.TrimSpace(s.deferredQueuedPrompt)
+	s.deferredQueuedPrompt = ""
+	return prompt
+}
+
+func (s *interactiveState) clearDeferredQueuedPrompt() {
+	s.deferredQueuedPrompt = ""
+}
+
 func (s *interactiveState) canContinue() bool {
 	return strings.TrimSpace(s.recoverablePrompt) != "" || s.session.PendingPlan() != nil
 }
 
 func (s *interactiveState) hasRecoverablePrompt() bool {
 	return strings.TrimSpace(s.recoverablePrompt) != ""
+}
+
+func (s *interactiveState) queuedStatusInput() string {
+	return strings.TrimSpace(s.deferredQueuedPrompt)
 }
 
 func (s *interactiveState) workspaceStatus() (workspace.GitStatus, error) {
@@ -659,6 +722,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
 		printIdleStatus(out, s.messages, theme, s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+			queuedInput:     s.queuedStatusInput(),
 			showRecoveryTip: s.hasRecoverablePrompt(),
 		})
 		return interactiveCommandResult{handled: true}, nil
@@ -667,13 +731,17 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 		if err != nil {
 			return interactiveCommandResult{handled: true}, err
 		}
-		return interactiveCommandResult{prompt: prompt}, nil
+		return interactiveCommandResult{prompt: prompt, resumeQueuedInput: true}, nil
 	case "/retry":
 		prompt, err := s.retryPrompt()
 		if err != nil {
 			return interactiveCommandResult{handled: true}, err
 		}
 		return interactiveCommandResult{prompt: prompt}, nil
+	case "/pause", "/cancel":
+		fmt.Fprintln(out, theme.Muted(s.messages.NoActiveTask()))
+		fmt.Fprintln(out)
+		return interactiveCommandResult{handled: true}, nil
 	case "/plan":
 		return s.handlePlanCommand(fields, out, theme)
 	case "/skill":
@@ -691,8 +759,13 @@ func (s *interactiveState) handleActiveCommand(input string, out io.Writer, them
 			queuedInput: queuedPrompt,
 		})
 		return true, false, nil
+	case "/pause":
+		task.requestStop(taskStopPause)
+		fmt.Fprintln(out, theme.Warning(s.messages.TaskPauseRequested()))
+		fmt.Fprintln(out)
+		return true, false, nil
 	case "/cancel":
-		task.cancel()
+		task.requestStop(taskStopCancel)
 		fmt.Fprintln(out, theme.Warning(s.messages.TaskCancellationRequested()))
 		fmt.Fprintln(out)
 		return true, false, nil
@@ -700,7 +773,7 @@ func (s *interactiveState) handleActiveCommand(input string, out io.Writer, them
 		printInteractiveHelp(out, s.messages)
 		return true, false, nil
 	case "/exit", "/quit":
-		task.cancel()
+		task.requestStop(taskStopExit)
 		fmt.Fprintln(out, theme.Warning(s.messages.TaskCancellationRequested()))
 		fmt.Fprintln(out)
 		return true, true, nil
@@ -853,6 +926,9 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, plan *a
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
 	if hints.showRecoveryTip {
 		fmt.Fprintln(out, theme.Info(messages.RecoveryHint()))
+	}
+	if preview := queuedInputPreview(hints.queuedInput); preview != "" {
+		fmt.Fprintln(out, theme.Info(messages.StatusQueuedInput(preview)))
 	}
 	if plan != nil && len(plan.Steps) > 0 {
 		fmt.Fprintln(out, theme.Info(messages.PlanHeader()))
