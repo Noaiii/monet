@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"monet/internal/i18n"
@@ -128,6 +131,65 @@ func TestCLIApproverRendersRiskReasonAndSummary(t *testing.T) {
 	}
 }
 
+func TestCLIApproverGitCommitShowsPrimaryBranchWarning(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	root := initGitRepo(t)
+
+	var output bytes.Buffer
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"y"}}, &output, true, false, messages)
+	if err := approver.Approve(context.Background(), Request{
+		ToolName: "git_commit",
+		Args:     []byte(`{"message":"test commit"}`),
+		RootDir:  root,
+	}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	rendered := output.String()
+	for _, want := range []string{
+		messages.StatusBranch("main"),
+		messages.ApprovalWarningProtectedBranch("main"),
+	} {
+		if !bytes.Contains([]byte(rendered), []byte(want)) {
+			t.Fatalf("missing %q in %q", want, rendered)
+		}
+	}
+}
+
+func TestCLIApproverGitCommitShowsDetachedHeadWarning(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	root := initGitRepoWithCommit(t)
+	runGit(t, root, "checkout", "--detach")
+
+	var output bytes.Buffer
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"y"}}, &output, true, false, messages)
+	if err := approver.Approve(context.Background(), Request{
+		ToolName: "git_commit",
+		Args:     []byte(`{"message":"test commit"}`),
+		RootDir:  root,
+	}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	rendered := output.String()
+	for _, want := range []string{
+		messages.StatusDetachedHead(),
+		messages.ApprovalWarningDetachedHead(),
+	} {
+		if !bytes.Contains([]byte(rendered), []byte(want)) {
+			t.Fatalf("missing %q in %q", want, rendered)
+		}
+	}
+}
+
 func TestCLIApproverRunsPromptHooks(t *testing.T) {
 	messages, err := i18n.New("en")
 	if err != nil {
@@ -162,4 +224,38 @@ func (r *stubLineReader) ReadLine(_ string, _ io.Writer) (string, error) {
 	line := r.lines[r.index]
 	r.index++
 	return line + "\n", nil
+}
+
+func initGitRepo(t *testing.T) string {
+	t.Helper()
+
+	root := t.TempDir()
+	runGit(t, root, "init", "-b", "main")
+	return root
+}
+
+func initGitRepoWithCommit(t *testing.T) string {
+	t.Helper()
+
+	root := initGitRepo(t)
+	runGit(t, root, "config", "user.name", "Test User")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	path := filepath.Join(root, "tracked.txt")
+	if err := os.WriteFile(path, []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write tracked file: %v", err)
+	}
+	runGit(t, root, "add", "tracked.txt")
+	runGit(t, root, "commit", "-m", "initial")
+	return root
+}
+
+func runGit(t *testing.T, root string, args ...string) {
+	t.Helper()
+
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
 }

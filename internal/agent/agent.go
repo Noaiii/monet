@@ -563,6 +563,7 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 		if err := s.approver.Approve(ctx, policy.Request{
 			ToolName: call.Name,
 			Args:     args,
+			RootDir:  s.agent.rootDir,
 		}); err != nil {
 			s.recordEvent(Event{
 				Type:       "tool_result",

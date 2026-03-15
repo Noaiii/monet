@@ -38,6 +38,12 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.ApprovalRequiredNonInteractive("apply_patch", "medium"); got != "apply_patch 需要审批（中风险）；请在交互模式下运行或传入 -auto-approve" {
 		t.Fatalf("unexpected approval required text: %q", got)
 	}
+	if got := msgs.ApprovalWarningProtectedBranch("main"); got != "警告: 当前提交将直接落在分支 main。" {
+		t.Fatalf("unexpected protected branch warning: %q", got)
+	}
+	if got := msgs.ApprovalWarningDetachedHead(); got != "警告: 当前处于 detached HEAD，建议先切到目标分支再提交。" {
+		t.Fatalf("unexpected detached head warning: %q", got)
+	}
 	if got := msgs.PlanHeader(); got != "执行计划" {
 		t.Fatalf("unexpected plan header text: %q", got)
 	}

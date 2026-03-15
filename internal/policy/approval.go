@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"monet/internal/i18n"
+	"monet/internal/workspace"
 )
 
 type Approver interface {
@@ -20,6 +21,7 @@ type Factory func() Approver
 type Request struct {
 	ToolName string
 	Args     json.RawMessage
+	RootDir  string
 }
 
 type lineReader interface {
@@ -67,6 +69,7 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 		return nil
 	}
 	assessment := Assess(a.messages, req)
+	assessment = decorateApprovalAssessment(a.messages, assessment, req)
 	rememberKey := assessment.RememberKey
 	if rememberKey == "" {
 		rememberKey = req.ToolName
@@ -129,4 +132,48 @@ func requiresApproval(toolName string) bool {
 	default:
 		return false
 	}
+}
+
+// decorateApprovalAssessment adds local workspace context that is useful for
+// approval decisions but does not belong in the model-facing tool arguments.
+func decorateApprovalAssessment(messages i18n.Messages, assessment Assessment, req Request) Assessment {
+	if req.ToolName != "git_commit" || strings.TrimSpace(req.RootDir) == "" {
+		return assessment
+	}
+
+	snapshot, err := workspace.SnapshotGit(req.RootDir)
+	if err != nil || !snapshot.Available {
+		return assessment
+	}
+
+	lines := []string{strings.TrimSpace(assessment.Summary)}
+	if snapshot.Detached {
+		lines = append(lines, messages.StatusDetachedHead(), messages.ApprovalWarningDetachedHead())
+	} else if branch := strings.TrimSpace(snapshot.Branch); branch != "" {
+		lines = append(lines, messages.StatusBranch(branch))
+		if isPrimaryBranch(branch) {
+			lines = append(lines, messages.ApprovalWarningProtectedBranch(branch))
+		}
+	}
+	assessment.Summary = joinNonEmptyLines(lines...)
+	return assessment
+}
+
+func isPrimaryBranch(branch string) bool {
+	switch strings.TrimSpace(strings.ToLower(branch)) {
+	case "main", "master":
+		return true
+	default:
+		return false
+	}
+}
+
+func joinNonEmptyLines(lines ...string) string {
+	filtered := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			filtered = append(filtered, trimmed)
+		}
+	}
+	return strings.Join(filtered, "\n")
 }

@@ -37,6 +37,8 @@ type catalog struct {
 	approvalPaths                    func(string) string
 	approvalCommitMessage            func(string) string
 	approvalNoArguments              string
+	approvalWarningProtectedBranch   func(string) string
+	approvalWarningDetachedHead      string
 	approvalReasonReadOnlyCommand    string
 	approvalReasonCommandMayChange   string
 	approvalReasonDangerousCommand   func(string) string
@@ -166,6 +168,8 @@ var catalogs = map[string]catalog{
 		approvalPaths:                  func(paths string) string { return "路径: " + paths },
 		approvalCommitMessage:          func(message string) string { return "提交信息: " + message },
 		approvalNoArguments:            "无参数。",
+		approvalWarningProtectedBranch: func(branch string) string { return "警告: 当前提交将直接落在分支 " + branch + "。" },
+		approvalWarningDetachedHead:    "警告: 当前处于 detached HEAD，建议先切到目标分支再提交。",
 		approvalReasonReadOnlyCommand:  "该命令看起来只读，或仅用于检查/验证。",
 		approvalReasonCommandMayChange: "该命令可能修改工作区内容，或产生额外副作用。",
 		approvalReasonDangerousCommand: func(signal string) string { return "命令包含高风险模式: " + signal },
@@ -337,6 +341,8 @@ var catalogs = map[string]catalog{
 		approvalPaths:                  func(paths string) string { return "Paths: " + paths },
 		approvalCommitMessage:          func(message string) string { return "Commit message: " + message },
 		approvalNoArguments:            "No arguments.",
+		approvalWarningProtectedBranch: func(branch string) string { return "Warning: this commit will land directly on branch " + branch + "." },
+		approvalWarningDetachedHead:    "Warning: you are on a detached HEAD; switch to the target branch before committing if needed.",
 		approvalReasonReadOnlyCommand:  "This command looks read-only or validation-only.",
 		approvalReasonCommandMayChange: "This command may change the workspace or trigger side effects.",
 		approvalReasonDangerousCommand: func(signal string) string { return "The command includes a high-risk pattern: " + signal },
@@ -578,6 +584,14 @@ func (m Messages) ApprovalCommitMessage(message string) string {
 
 func (m Messages) ApprovalNoArguments() string {
 	return m.catalog().approvalNoArguments
+}
+
+func (m Messages) ApprovalWarningProtectedBranch(branch string) string {
+	return m.catalog().approvalWarningProtectedBranch(branch)
+}
+
+func (m Messages) ApprovalWarningDetachedHead() string {
+	return m.catalog().approvalWarningDetachedHead
 }
 
 func (m Messages) ApprovalReasonReadOnlyCommand() string {

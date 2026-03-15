@@ -215,7 +215,7 @@ On-demand skill resource tools:
 
 ## Approvals
 
-`apply_patch`, `run_command`, `git_add`, and `git_commit` now go through an approval layer.
+`apply_patch`, `run_command`, `git_add`, and `git_commit` now go through an approval layer. For `git_commit`, the prompt also shows the current branch context and warns on `main`/`master` or detached HEAD.
 
 - In interactive mode, Monet will ask before executing them.
 - You can answer `y`, `n`, or `a` to always allow that tool for the current session.
