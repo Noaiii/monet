@@ -17,6 +17,7 @@ The project uses only the Go standard library.
 
 ## Docs
 
+- `docs/product-design.md`: 中文产品设计文档，定义产品定位、交互心智、信任模型和“简单可信赖”的设计原则
 - `docs/system-design.md`: architecture, runtime flow, tool layer, and patch engine design
 - `docs/requirements.md`: 中文需求文档，定义目标用户、功能需求、skill 需求和验收标准
 - `docs/development-plan.md`: 中文开发计划，包含交互式 CLI、技能系统、审批和记忆路线图
