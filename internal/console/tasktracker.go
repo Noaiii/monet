@@ -137,6 +137,17 @@ func shouldCheckpointEvent(event agent.Event) bool {
 	switch event.Type {
 	case "plan_created", "plan_step_started", "plan_step_completed", "turn_error":
 		return true
+	case "tool_result":
+		return strings.TrimSpace(event.Error) == "" && shouldCheckpointToolResult(event.ToolName)
+	default:
+		return false
+	}
+}
+
+func shouldCheckpointToolResult(toolName string) bool {
+	switch strings.TrimSpace(toolName) {
+	case "ask_user_input", "ask_user_choice":
+		return true
 	default:
 		return false
 	}

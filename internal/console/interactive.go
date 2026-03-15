@@ -628,7 +628,11 @@ func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialS
 	if session == nil {
 		session = runner.NewSession()
 	}
-	session.PrimeTaskBrief(runtime.RecoverablePrompt)
+	if runtime.TaskBrief != nil {
+		session.SetTaskBrief(runtime.TaskBrief)
+	} else {
+		session.PrimeTaskBrief(runtime.RecoverablePrompt)
+	}
 	if runtime.RecoverablePlan != nil {
 		session.SetPendingPlan(runtime.RecoverablePlan)
 	}
@@ -747,6 +751,7 @@ func (s *interactiveState) runtimeSnapshot() sessionstore.RuntimeState {
 		RecoverablePrompt:    strings.TrimSpace(s.recoverablePrompt),
 		DeferredQueuedPrompt: strings.TrimSpace(s.deferredQueuedPrompt),
 		RecoverablePlan:      clonePlan(plan),
+		TaskBrief:            s.session.TaskBrief(),
 	}
 }
 

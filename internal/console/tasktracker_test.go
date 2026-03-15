@@ -83,6 +83,8 @@ func TestTaskTrackerCheckpointHookRunsForPlanEvents(t *testing.T) {
 		{Type: "user_turn"},
 		{Type: "plan_created"},
 		{Type: "tool_call"},
+		{Type: "tool_result", ToolName: "read_file"},
+		{Type: "tool_result", ToolName: "ask_user_input"},
 		{Type: "plan_step_completed"},
 		{Type: "turn_error"},
 	} {
@@ -92,7 +94,7 @@ func TestTaskTrackerCheckpointHookRunsForPlanEvents(t *testing.T) {
 	}
 
 	got := strings.Join(checkpointed, ",")
-	if got != "plan_created,plan_step_completed,turn_error" {
+	if got != "plan_created,tool_result,plan_step_completed,turn_error" {
 		t.Fatalf("unexpected checkpoint events: %q", got)
 	}
 }

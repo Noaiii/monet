@@ -334,6 +334,17 @@ func (s *Session) TaskBrief() *TaskBrief {
 	return cloneTaskBrief(s.taskBrief)
 }
 
+// SetTaskBrief replaces the session's durable task summary snapshot.
+func (s *Session) SetTaskBrief(brief *TaskBrief) {
+	if s == nil {
+		return
+	}
+	s.taskBrief = cloneTaskBrief(brief)
+	if s.pendingPlan != nil || s.taskBrief != nil {
+		ensureTaskBrief(&s.taskBrief).syncPlan(s.pendingPlan)
+	}
+}
+
 func (s *Session) ClearPendingPlan() {
 	if s == nil {
 		return

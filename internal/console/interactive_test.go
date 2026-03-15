@@ -446,6 +446,10 @@ func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 				{Title: "修改", Status: "pending"},
 			},
 		},
+		TaskBrief: &agent.TaskBrief{
+			Objective:   "修复交互恢复问题",
+			Constraints: []string{"保持中英文输出一致"},
+		},
 	}, messages, nil)
 
 	if state.recoverablePrompt != "继续修复" {
@@ -457,8 +461,11 @@ func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	if state.session.PendingPlan() == nil || len(state.session.PendingPlan().Steps) != 2 {
 		t.Fatalf("expected recoverable plan to be restored, got %+v", state.session.PendingPlan())
 	}
-	if state.session.TaskBrief() == nil || state.session.TaskBrief().Objective != "继续修复" {
+	if state.session.TaskBrief() == nil || state.session.TaskBrief().Objective != "修复交互恢复问题" {
 		t.Fatalf("expected recoverable prompt to prime task brief, got %+v", state.session.TaskBrief())
+	}
+	if len(state.session.TaskBrief().Constraints) != 1 || state.session.TaskBrief().Constraints[0] != "保持中英文输出一致" {
+		t.Fatalf("unexpected restored task brief constraints: %+v", state.session.TaskBrief())
 	}
 }
 
