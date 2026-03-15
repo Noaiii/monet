@@ -233,6 +233,7 @@
 - 保留最近若干消息
 - 把更早历史汇总成 `conversation_summary`
 - 额外维护结构化 `task_brief`，稳定记录目标、约束、进展、风险和下一步
+- 用户通过 `ask_user_input` / `ask_user_choice` 返回的关键约束会自动写入 `task_brief`
 - 可落盘到 session 文件并恢复
 - 交互层额外保存 recoverable prompt、排队输入和 recoverable plan，减少长任务异常退出后的损失
 

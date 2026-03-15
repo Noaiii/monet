@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"monet/internal/llm"
 )
 
 const (
@@ -199,4 +202,65 @@ func clipTaskBriefText(text string) string {
 		return text
 	}
 	return string(runes[:maxTaskBriefEntryRunes]) + "..."
+}
+
+func appendTaskBriefConstraintFromTool(brief **TaskBrief, call llm.ToolCall, output string) {
+	constraint := taskBriefConstraintFromTool(call, output)
+	if constraint == "" {
+		return
+	}
+
+	current := ensureTaskBrief(brief)
+	current.Constraints = appendTaskBriefItem(current.Constraints, constraint)
+}
+
+func taskBriefConstraintFromTool(call llm.ToolCall, output string) string {
+	switch call.Name {
+	case "ask_user_input":
+		var args struct {
+			Prompt string `json:"prompt"`
+		}
+		var result struct {
+			Answer string `json:"answer"`
+		}
+		if json.Unmarshal(call.Arguments, &args) != nil || json.Unmarshal([]byte(output), &result) != nil {
+			return ""
+		}
+		return formatToolConstraint(args.Prompt, result.Answer)
+	case "ask_user_choice":
+		var args struct {
+			Prompt string `json:"prompt"`
+		}
+		var result struct {
+			SelectedLabel       string `json:"selected_label"`
+			SelectedDescription string `json:"selected_description"`
+			SelectedID          string `json:"selected_id"`
+		}
+		if json.Unmarshal(call.Arguments, &args) != nil || json.Unmarshal([]byte(output), &result) != nil {
+			return ""
+		}
+		answer := result.SelectedLabel
+		if strings.TrimSpace(answer) == "" {
+			answer = result.SelectedID
+		}
+		if detail := normalizeTaskBriefText(result.SelectedDescription); detail != "" {
+			answer = strings.TrimSpace(answer + " - " + detail)
+		}
+		return formatToolConstraint(args.Prompt, answer)
+	default:
+		return ""
+	}
+}
+
+func formatToolConstraint(prompt string, answer string) string {
+	answer = normalizeTaskBriefText(answer)
+	if answer == "" {
+		return ""
+	}
+
+	prompt = normalizeTaskBriefText(prompt)
+	if prompt == "" {
+		return clipTaskBriefText(answer)
+	}
+	return clipTaskBriefText(prompt + " => " + answer)
 }

@@ -234,6 +234,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 恢复命令：`/continue`、`/retry`
 - 运行中任务的恢复 prompt / 排队输入 / 计划 checkpoint
 - 长任务 task brief：稳定记录任务目标、约束、进展、风险和下一步
+- 用户通过澄清/选择工具给出的关键约束会自动沉淀进 task brief
 
 ### 6.2 当前迭代必须补齐
 

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -103,5 +104,31 @@ func TestTaskBriefPersistsAcrossSnapshotRestore(t *testing.T) {
 	}
 	if brief.NextStep != "2/2 恢复任务" {
 		t.Fatalf("unexpected restored next step: %q", brief.NextStep)
+	}
+}
+
+func TestTaskBriefCapturesClarificationsAndChoices(t *testing.T) {
+	var brief *TaskBrief
+
+	appendTaskBriefConstraintFromTool(&brief, llm.ToolCall{
+		Name:      "ask_user_input",
+		Arguments: json.RawMessage(`{"prompt":"页面需要什么风格？"}`),
+	}, `{"answer":"科技感蓝色主题"}`)
+	appendTaskBriefConstraintFromTool(&brief, llm.ToolCall{
+		Name:      "ask_user_choice",
+		Arguments: json.RawMessage(`{"prompt":"日志格式选哪个？"}`),
+	}, `{"selected_label":"JSONL","selected_description":"便于后续排查和处理"}`)
+
+	if brief == nil {
+		t.Fatal("expected task brief constraints")
+	}
+	if len(brief.Constraints) != 2 {
+		t.Fatalf("unexpected constraints: %+v", brief.Constraints)
+	}
+	if brief.Constraints[0] != "页面需要什么风格？ => 科技感蓝色主题" {
+		t.Fatalf("unexpected clarification constraint: %q", brief.Constraints[0])
+	}
+	if !strings.Contains(brief.Constraints[1], "日志格式选哪个？ => JSONL") {
+		t.Fatalf("unexpected choice constraint: %q", brief.Constraints[1])
 	}
 }
