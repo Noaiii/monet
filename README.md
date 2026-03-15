@@ -80,7 +80,7 @@ Useful flags:
 - `-base-url`: OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`.
 - `-request-timeout-sec`: provider HTTP timeout in seconds. Defaults to 300.
 - `-auto-approve`: automatically approve edit and shell actions.
-- `-allow-shell`: allow the model to execute shell commands in the workspace.
+- `-allow-shell`: allow the model to execute shell commands in the workspace. When omitted, `run_command` is not exposed to the model.
 - `-max-history-messages`: keep only the most recent messages and compact older history into a session summary.
 - `-max-steps`: maximum tool-call rounds before the agent stops.
 

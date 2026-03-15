@@ -270,6 +270,7 @@ echo "帮我总结这个仓库" | ./monet ...
 系统必须：
 
 - 通过显式开关控制 shell 能力
+- 未开启 shell 时，不向模型暴露 `run_command`
 - 提供超时限制
 - 返回退出码、stdout、stderr
 - 需要审批

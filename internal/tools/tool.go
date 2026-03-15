@@ -34,7 +34,7 @@ type Options struct {
 }
 
 func Default(opts Options) []Tool {
-	return []Tool{
+	tools := []Tool{
 		NewListFilesTool(opts.RootDir),
 		NewReadFileTool(opts.RootDir),
 		NewSearchTextTool(opts.RootDir),
@@ -45,7 +45,14 @@ func Default(opts Options) []Tool {
 		NewGitAddTool(opts.RootDir),
 		NewGitCommitTool(opts.RootDir),
 		NewApplyPatchTool(opts.RootDir),
-		NewRunCommandTool(opts.RootDir, opts.AllowShell),
 		NewAskUserChoiceTool(opts.ChoicePrompter),
 	}
+
+	// Keep shell execution opt-in at the capability boundary so the model never
+	// plans around run_command unless the user explicitly enabled it.
+	if opts.AllowShell {
+		tools = append(tools, NewRunCommandTool(opts.RootDir, true))
+	}
+
+	return tools
 }

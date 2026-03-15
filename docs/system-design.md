@@ -170,7 +170,7 @@
 
 - 文件系统：`list_files`、`read_file`、`search_text`
 - 编辑：`apply_patch`
-- 命令：`run_command`
+- 命令：`run_command`（仅在显式开启 shell 能力时注册）
 - Git：`git_status`、`git_diff`、`git_add`、`git_commit`
 - Skill 资源：`list_skill_resources`、`read_skill_resource`
 - 用户交互：`ask_user_choice`
