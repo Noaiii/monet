@@ -158,9 +158,14 @@ func summarizeRequest(messages i18n.Messages, req Request) string {
 	case "run_command":
 		var input struct {
 			Command string `json:"command"`
+			Shell   string `json:"shell"`
 		}
 		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Command) != "" {
-			return messages.ApprovalCommand(strings.TrimSpace(input.Command))
+			command := strings.TrimSpace(input.Command)
+			if shell := strings.TrimSpace(input.Shell); shell != "" && !strings.EqualFold(shell, "zsh") {
+				command = "[" + shell + "] " + command
+			}
+			return messages.ApprovalCommand(command)
 		}
 	case "apply_patch":
 		var input struct {

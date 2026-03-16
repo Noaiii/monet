@@ -311,6 +311,7 @@ echo "帮我总结这个仓库" | ./monet ...
 
 - 通过显式开关控制 shell 能力
 - 未开启 shell 时，不向模型暴露 `run_command`
+- `run_command` 支持显式选择 `zsh`、`bash` 或 `sh`，默认使用 `zsh`
 - 提供超时限制
 - 返回退出码、stdout、stderr
 - 需要审批

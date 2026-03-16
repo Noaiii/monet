@@ -131,6 +131,26 @@ func TestCLIApproverRendersRiskReasonAndSummary(t *testing.T) {
 	}
 }
 
+func TestCLIApproverShowsRequestedShellInSummary(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	var output bytes.Buffer
+	approver := NewCLIApprover(&stubLineReader{lines: []string{"y"}}, &output, true, false, messages)
+
+	if err := approver.Approve(context.Background(), Request{
+		ToolName: "run_command",
+		Args:     []byte(`{"command":"echo hi","shell":"bash"}`),
+	}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	if rendered := output.String(); !bytes.Contains([]byte(rendered), []byte("命令: [bash] echo hi")) {
+		t.Fatalf("missing bash summary in %q", rendered)
+	}
+}
+
 func TestCLIApproverGitCommitShowsPrimaryBranchWarning(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
