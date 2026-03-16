@@ -194,6 +194,9 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 	s.messages = nextMessages
 	if s.taskBrief != nil {
 		s.taskBrief.clearRisks()
+		if shouldRecordTaskProgress(intent, result) {
+			s.taskBrief.recordProgress(result)
+		}
 		if s.pendingPlan == nil {
 			s.taskBrief.syncPlan(nil)
 		}
@@ -725,6 +728,13 @@ func renderTaskBrief(brief *TaskBrief) string {
 		return ""
 	}
 	return strings.TrimSpace(brief.render())
+}
+
+func shouldRecordTaskProgress(intent planIntent, result string) bool {
+	if intent.planOnly {
+		return false
+	}
+	return strings.TrimSpace(result) != ""
 }
 
 func cloneMessages(in []llm.Message) []llm.Message {

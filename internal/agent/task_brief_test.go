@@ -155,3 +155,60 @@ func TestClearTaskRisksKeepsOtherTaskBriefState(t *testing.T) {
 		t.Fatalf("expected other task brief fields to stay intact, got %+v", brief)
 	}
 }
+
+func TestSessionRecordsRecentProgressForSimpleTurn(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "已完成输入协调修复，并补了回归测试。"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "修复输入协调问题"); err != nil {
+		t.Fatalf("run turn: %v", err)
+	}
+
+	brief := session.TaskBrief()
+	if brief == nil || len(brief.Progress) != 1 {
+		t.Fatalf("expected recent progress, got %+v", brief)
+	}
+	if brief.Progress[0] != "已完成输入协调修复，并补了回归测试。" {
+		t.Fatalf("unexpected progress summary: %+v", brief.Progress)
+	}
+}
+
+func TestPlanOnlyTurnDoesNotRecordPlanTextAsProgress(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "1. 检查仓库\n2. 修复问题"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "先给我计划，再修复测试失败"); err != nil {
+		t.Fatalf("run turn: %v", err)
+	}
+
+	brief := session.TaskBrief()
+	if brief == nil {
+		t.Fatal("expected task brief")
+	}
+	if len(brief.Progress) != 0 {
+		t.Fatalf("expected plan-only turn to avoid progress pollution, got %+v", brief.Progress)
+	}
+	if brief.NextStep == "" {
+		t.Fatalf("expected pending plan next step, got %+v", brief)
+	}
+}

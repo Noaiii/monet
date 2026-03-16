@@ -108,6 +108,13 @@ func (b *TaskBrief) recordDecision(note string) {
 	b.Decisions = appendTaskBriefItem(b.Decisions, note)
 }
 
+func (b *TaskBrief) recordProgress(note string) {
+	if b == nil {
+		return
+	}
+	b.Progress = appendTaskBriefItem(b.Progress, note)
+}
+
 func (b *TaskBrief) render() string {
 	if b == nil {
 		return ""
