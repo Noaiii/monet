@@ -410,9 +410,10 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 
 	var out bytes.Buffer
 	printActiveStatus(&out, messages, Theme{}, &agent.TaskBrief{
-		Objective: "修复长任务恢复问题",
-		Decisions: []string{"日志格式选哪个？ => JSONL - 便于排查"},
-		NextStep:  "2/3 持久化运行中状态",
+		Objective:   "修复长任务恢复问题",
+		Constraints: []string{"保留中英文输出"},
+		Decisions:   []string{"日志格式选哪个？ => JSONL - 便于排查"},
+		NextStep:    "2/3 持久化运行中状态",
 	}, TaskSnapshot{
 		Active: true,
 		Phase:  "model",
@@ -420,6 +421,9 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 
 	if !strings.Contains(out.String(), messages.StatusTaskObjective("修复长任务恢复问题")) {
 		t.Fatalf("missing task objective in %q", out.String())
+	}
+	if !strings.Contains(out.String(), messages.StatusTaskConstraint("保留中英文输出")) {
+		t.Fatalf("missing constraint in %q", out.String())
 	}
 	if !strings.Contains(out.String(), messages.StatusTaskDecision("日志格式选哪个？ => JSONL - 便于排查")) {
 		t.Fatalf("missing decision in %q", out.String())

@@ -268,6 +268,7 @@
 - `/status` 直接读取 session 已累计 usage，给出当前会话级 token 可见性
 - `/status` 会额外读取当前工作区的 Git 快照，展示分支和 dirty summary
 - `/status` 会读取 session 的 `task_brief`，展示当前任务目标和下一步
+- `/status` 会展示最近约束与最近决策，帮助用户确认关键上下文没有丢
 - `/status` 会显示最近一次关键决策，帮助用户确认系统当前仍沿着已拍板方案推进
 - `/status` 会优先展示 `task_brief` 中最近的阻塞风险，帮助用户判断是继续、重试还是改约束
 - runtime state 会额外保存 recovery preference，用于在重启后仍明确推荐 `/continue` 或 `/retry`

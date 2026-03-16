@@ -99,6 +99,7 @@ type catalog struct {
 	statusHeader                     string
 	statusUsageSummary               func(int, int, int) string
 	statusTaskObjective              func(string) string
+	statusTaskConstraint             func(string) string
 	statusTaskDecision               func(string) string
 	statusTaskRisk                   func(string) string
 	statusTaskNextStep               func(string) string
@@ -282,6 +283,7 @@ var catalogs = map[string]catalog{
 			)
 		},
 		statusTaskObjective:     func(objective string) string { return "当前任务目标: " + objective },
+		statusTaskConstraint:    func(constraint string) string { return "最近约束: " + constraint },
 		statusTaskDecision:      func(decision string) string { return "最近决策: " + decision },
 		statusTaskRisk:          func(risk string) string { return "当前阻塞: " + risk },
 		statusTaskNextStep:      func(next string) string { return "下一步: " + next },
@@ -477,6 +479,7 @@ var catalogs = map[string]catalog{
 			)
 		},
 		statusTaskObjective:     func(objective string) string { return "Task objective: " + objective },
+		statusTaskConstraint:    func(constraint string) string { return "Latest constraint: " + constraint },
 		statusTaskDecision:      func(decision string) string { return "Latest decision: " + decision },
 		statusTaskRisk:          func(risk string) string { return "Current blocker: " + risk },
 		statusTaskNextStep:      func(next string) string { return "Next step: " + next },
@@ -889,6 +892,10 @@ func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) st
 
 func (m Messages) StatusTaskObjective(objective string) string {
 	return m.catalog().statusTaskObjective(objective)
+}
+
+func (m Messages) StatusTaskConstraint(constraint string) string {
+	return m.catalog().statusTaskConstraint(constraint)
 }
 
 func (m Messages) StatusTaskDecision(decision string) string {

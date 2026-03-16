@@ -1127,6 +1127,14 @@ func printTaskBriefStatus(out io.Writer, messages i18n.Messages, theme Theme, br
 	if objective := strings.TrimSpace(brief.Objective); objective != "" {
 		fmt.Fprintln(out, theme.Info(messages.StatusTaskObjective(objective)))
 	}
+	for index := len(brief.Constraints) - 1; index >= 0; index-- {
+		constraint := strings.TrimSpace(brief.Constraints[index])
+		if constraint == "" {
+			continue
+		}
+		fmt.Fprintln(out, theme.Muted(messages.StatusTaskConstraint(constraint)))
+		break
+	}
 	for index := len(brief.Decisions) - 1; index >= 0; index-- {
 		decision := strings.TrimSpace(brief.Decisions[index])
 		if decision == "" {

@@ -92,6 +92,9 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusUsageSummary(12, 3, 15); got != "会话累计 Token: 输入 12 / 输出 3 / 总计 15" {
 		t.Fatalf("unexpected status usage text: %q", got)
 	}
+	if got := msgs.StatusTaskConstraint("保留中英文输出"); got != "最近约束: 保留中英文输出" {
+		t.Fatalf("unexpected status task constraint text: %q", got)
+	}
 	if got := msgs.StatusTaskDecision("日志格式选哪个？ => JSONL"); got != "最近决策: 日志格式选哪个？ => JSONL" {
 		t.Fatalf("unexpected status task decision text: %q", got)
 	}
