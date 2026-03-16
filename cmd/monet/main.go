@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ func run() error {
 		configFile         = flag.String("config", "", "optional config file path; defaults to ~/.config/monet/config.json and <root>/.monet.json when present")
 		profileName        = flag.String("profile", "", "named config profile; overrides default_profile and MONET_PROFILE")
 		printConfigExample = flag.Bool("print-config-example", false, "print an example config JSON and exit")
+		showConfig         = flag.Bool("show-config", false, "print the active config diagnosis and exit")
 		skillsDir          = flag.String("skills-dir", "", "skills directory, relative to the workspace root unless absolute")
 		sessionFile        = flag.String("session-file", "", "path to save session state for later resume; defaults to .monet/session.json when unset")
 		logFile            = flag.String("log-file", "", "optional JSONL task log file")
@@ -61,12 +63,6 @@ func run() error {
 		return err
 	}
 
-	invocation, err := resolveInvocation(*prompt, flag.Args(), os.Stdin, isTerminal(os.Stdin))
-	if err != nil {
-		flag.Usage()
-		return err
-	}
-
 	workspaceRoot, err := filepath.Abs(*root)
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
@@ -75,7 +71,7 @@ func run() error {
 	// Config files and env vars establish defaults for repeated local usage; the
 	// explicit flags visited below still win so one-off invocations stay
 	// predictable.
-	settings, _, err := config.Resolve(
+	settings, metadata, err := config.ResolveWithMetadata(
 		workspaceRoot,
 		resolveOptionalPath(workspaceRoot, *configFile),
 		chooseStringFlag(visited, "profile", *profileName, ""),
@@ -97,7 +93,19 @@ func run() error {
 	settings.MaxSteps = chooseIntFlag(visited, "max-steps", *maxSteps, settings.MaxSteps)
 	settings.AutoApprove = chooseBoolFlag(visited, "auto-approve", *autoApprove, settings.AutoApprove)
 	settings.AllowShell = chooseBoolFlag(visited, "allow-shell", *allowShell, settings.AllowShell)
+	if handled, err := maybePrintConfigReport(
+		os.Stdout,
+		*showConfig,
+		buildConfigReport(workspaceRoot, settings, metadata, visited, *apiKey),
+	); handled || err != nil {
+		return err
+	}
 	if err := validateRuntimeSettings(settings); err != nil {
+		return err
+	}
+	invocation, err := resolveInvocation(*prompt, flag.Args(), os.Stdin, isTerminal(os.Stdin))
+	if err != nil {
+		flag.Usage()
 		return err
 	}
 
@@ -229,6 +237,50 @@ type invocation struct {
 	Prompt string
 }
 
+type configReport struct {
+	WorkspaceRoot         string              `json:"workspace_root"`
+	LoadedConfigFiles     []string            `json:"loaded_config_files"`
+	SelectedProfile       string              `json:"selected_profile,omitempty"`
+	SelectedProfileSource string              `json:"selected_profile_source,omitempty"`
+	EffectiveSettings     configReportValues  `json:"effective_settings"`
+	APIKey                configReportAPIKey  `json:"api_key"`
+	Issues                []configReportIssue `json:"issues,omitempty"`
+	SuggestedCommands     []string            `json:"suggested_commands,omitempty"`
+}
+
+type configReportValues struct {
+	BaseURL            string `json:"base_url"`
+	Model              string `json:"model"`
+	Language           string `json:"language"`
+	ColorMode          string `json:"color"`
+	Theme              string `json:"theme"`
+	SkillsDir          string `json:"skills_dir"`
+	SessionFile        string `json:"session_file"`
+	LogFile            string `json:"log_file,omitempty"`
+	RequestTimeoutSec  int    `json:"request_timeout_sec"`
+	MaxHistoryMessages int    `json:"max_history_messages"`
+	MaxSteps           int    `json:"max_steps"`
+	AllowShell         bool   `json:"allow_shell"`
+	AutoApprove        bool   `json:"auto_approve"`
+}
+
+type configReportAPIKey struct {
+	Present     bool   `json:"present"`
+	Source      string `json:"source,omitempty"`
+	ExpectedEnv string `json:"expected_env"`
+	FallbackEnv string `json:"fallback_env,omitempty"`
+}
+
+type configReportIssue struct {
+	Code        string `json:"code"`
+	Severity    string `json:"severity"`
+	Field       string `json:"field,omitempty"`
+	ExpectedEnv string `json:"expected_env,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+}
+
+const defaultCLIAPIKeyEnv = "OPENAI_API_KEY"
+
 func resolveInvocation(flagPrompt string, args []string, in io.Reader, stdinIsTerminal bool) (invocation, error) {
 	if prompt := strings.TrimSpace(flagPrompt); prompt != "" {
 		return invocation{Mode: modeOneShot, Prompt: prompt}, nil
@@ -342,6 +394,180 @@ func maybePrintConfigExample(out io.Writer, enabled bool) (bool, error) {
 	}
 	_, err = fmt.Fprintln(out, example)
 	return true, err
+}
+
+func maybePrintConfigReport(out io.Writer, enabled bool, report configReport) (bool, error) {
+	if !enabled {
+		return false, nil
+	}
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return true, fmt.Errorf("marshal config report: %w", err)
+	}
+	_, err = fmt.Fprintln(out, string(data))
+	return true, err
+}
+
+func buildConfigReport(workspaceRoot string, settings config.Settings, metadata config.Metadata, visited map[string]bool, apiKeyFlag string) configReport {
+	report := configReport{
+		WorkspaceRoot:         workspaceRoot,
+		LoadedConfigFiles:     append([]string(nil), metadata.LoadedPaths...),
+		SelectedProfile:       metadata.SelectedProfile,
+		SelectedProfileSource: metadata.SelectedProfileSource,
+		EffectiveSettings: configReportValues{
+			BaseURL:            settings.BaseURL,
+			Model:              settings.Model,
+			Language:           settings.Language,
+			ColorMode:          settings.ColorMode,
+			Theme:              settings.Theme,
+			SkillsDir:          settings.SkillsDir,
+			SessionFile:        settings.SessionFile,
+			LogFile:            settings.LogFile,
+			RequestTimeoutSec:  settings.RequestTimeoutSec,
+			MaxHistoryMessages: settings.MaxHistoryMessages,
+			MaxSteps:           settings.MaxSteps,
+			AllowShell:         settings.AllowShell,
+			AutoApprove:        settings.AutoApprove,
+		},
+		APIKey: inspectAPIKey(settings, visited, apiKeyFlag),
+	}
+	report.Issues, report.SuggestedCommands = collectConfigReportIssues(workspaceRoot, settings, metadata, report.APIKey)
+	return report
+}
+
+func inspectAPIKey(settings config.Settings, visited map[string]bool, apiKeyFlag string) configReportAPIKey {
+	expectedEnv := strings.TrimSpace(settings.APIKeyEnv)
+	if expectedEnv == "" {
+		expectedEnv = defaultCLIAPIKeyEnv
+	}
+
+	report := configReportAPIKey{
+		Present:     strings.TrimSpace(settings.APIKey) != "",
+		ExpectedEnv: expectedEnv,
+	}
+	if expectedEnv != defaultCLIAPIKeyEnv {
+		report.FallbackEnv = defaultCLIAPIKeyEnv
+	}
+
+	switch {
+	case visited["api-key"] && strings.TrimSpace(apiKeyFlag) != "":
+		report.Source = "flag"
+	case strings.TrimSpace(os.Getenv(defaultCLIAPIKeyEnv)) != "":
+		report.Source = defaultCLIAPIKeyEnv
+	case expectedEnv != defaultCLIAPIKeyEnv && strings.TrimSpace(os.Getenv(expectedEnv)) != "":
+		report.Source = expectedEnv
+	case report.Present:
+		report.Source = "resolved"
+	}
+
+	return report
+}
+
+func collectConfigReportIssues(workspaceRoot string, settings config.Settings, metadata config.Metadata, apiKey configReportAPIKey) ([]configReportIssue, []string) {
+	var issues []configReportIssue
+	var commands []string
+
+	if len(metadata.LoadedPaths) == 0 {
+		issues = append(issues, configReportIssue{
+			Code:     "no_config_files_loaded",
+			Severity: "info",
+		})
+		if workspaceRoot != "" {
+			commands = append(commands, fmt.Sprintf("monet -print-config-example > %q", filepath.Join(workspaceRoot, ".monet.json")))
+		}
+	}
+	if strings.TrimSpace(settings.BaseURL) == "" {
+		issues = append(issues, configReportIssue{
+			Code:     "base_url_missing",
+			Severity: "error",
+			Field:    "base_url",
+		})
+	}
+	if strings.TrimSpace(settings.Model) == "" {
+		issues = append(issues, configReportIssue{
+			Code:     "model_missing",
+			Severity: "error",
+			Field:    "model",
+		})
+	}
+	if _, err := i18n.New(settings.Language); err != nil {
+		issues = append(issues, configReportIssue{
+			Code:     "language_invalid",
+			Severity: "error",
+			Field:    "language",
+			Detail:   err.Error(),
+		})
+	}
+	if _, err := console.NewTheme(settings.ColorMode, settings.Theme, false); err != nil {
+		issues = append(issues, configReportIssue{
+			Code:     "console_style_invalid",
+			Severity: "error",
+			Field:    "color/theme",
+			Detail:   err.Error(),
+		})
+	}
+	for _, issue := range runtimeSettingIssues(settings) {
+		issues = append(issues, issue)
+	}
+	if !apiKey.Present {
+		issues = append(issues, configReportIssue{
+			Code:        "api_key_missing",
+			Severity:    "error",
+			Field:       "api_key",
+			ExpectedEnv: apiKey.ExpectedEnv,
+		})
+		commands = append(commands, fmt.Sprintf("export %s=...", apiKey.ExpectedEnv))
+		if apiKey.FallbackEnv != "" {
+			commands = append(commands, fmt.Sprintf("export %s=...", apiKey.FallbackEnv))
+		}
+	}
+	return issues, uniqueStrings(commands)
+}
+
+func runtimeSettingIssues(settings config.Settings) []configReportIssue {
+	var issues []configReportIssue
+	if settings.RequestTimeoutSec <= 0 {
+		issues = append(issues, configReportIssue{
+			Code:     "setting_invalid",
+			Severity: "error",
+			Field:    "request_timeout_sec",
+			Detail:   "must be greater than zero",
+		})
+	}
+	if settings.MaxHistoryMessages <= 0 {
+		issues = append(issues, configReportIssue{
+			Code:     "setting_invalid",
+			Severity: "error",
+			Field:    "max_history_messages",
+			Detail:   "must be greater than zero",
+		})
+	}
+	if settings.MaxSteps <= 0 {
+		issues = append(issues, configReportIssue{
+			Code:     "setting_invalid",
+			Severity: "error",
+			Field:    "max_steps",
+			Detail:   "must be greater than zero",
+		})
+	}
+	return issues
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	unique := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		unique = append(unique, value)
+	}
+	return unique
 }
 
 func loadNamedSkills(store *skills.Store, names []string) ([]skills.Skill, error) {

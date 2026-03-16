@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"monet/internal/agent"
+	"monet/internal/config"
 	"monet/internal/console"
 	"monet/internal/i18n"
 	"monet/internal/llm"
@@ -91,6 +93,110 @@ func TestMaybePrintConfigExample(t *testing.T) {
 	}
 	if !strings.Contains(out, `"profiles"`) {
 		t.Fatalf("expected profiles in example output, got %q", out)
+	}
+}
+
+func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
+	report := buildConfigReport(
+		"/tmp/workspace",
+		config.Settings{
+			BaseURL:            "https://example.test/v1",
+			Model:              "test-model",
+			Language:           "zh",
+			ColorMode:          "auto",
+			Theme:              "default",
+			SkillsDir:          "skills",
+			SessionFile:        ".monet/session.json",
+			RequestTimeoutSec:  300,
+			MaxHistoryMessages: 12,
+			MaxSteps:           8,
+			APIKeyEnv:          "ARK_CODE_API_KEY",
+		},
+		config.Metadata{
+			SelectedProfile:       "ark",
+			SelectedProfileSource: "flag -profile",
+		},
+		map[string]bool{},
+		"",
+	)
+
+	if report.SelectedProfile != "ark" {
+		t.Fatalf("expected selected profile ark, got %q", report.SelectedProfile)
+	}
+	if report.APIKey.ExpectedEnv != "ARK_CODE_API_KEY" {
+		t.Fatalf("expected ARK_CODE_API_KEY, got %+v", report.APIKey)
+	}
+	if len(report.Issues) == 0 {
+		t.Fatalf("expected issues in config report, got %+v", report)
+	}
+	var hasConfigIssue bool
+	var hasAPIKeyIssue bool
+	for _, issue := range report.Issues {
+		switch issue.Code {
+		case "no_config_files_loaded":
+			hasConfigIssue = true
+		case "api_key_missing":
+			hasAPIKeyIssue = true
+		}
+	}
+	if !hasConfigIssue || !hasAPIKeyIssue {
+		t.Fatalf("expected config and api key issues, got %+v", report.Issues)
+	}
+	commands := strings.Join(report.SuggestedCommands, "\n")
+	if !strings.Contains(commands, "export ARK_CODE_API_KEY=...") {
+		t.Fatalf("expected api key export hint, got %q", commands)
+	}
+	if !strings.Contains(commands, `monet -print-config-example > "/tmp/workspace/.monet.json"`) {
+		t.Fatalf("expected config example hint, got %q", commands)
+	}
+}
+
+func TestMaybePrintConfigReportOutputsValidJSON(t *testing.T) {
+	var stdout bytes.Buffer
+	report := buildConfigReport(
+		"/tmp/workspace",
+		config.Settings{
+			BaseURL:            "https://example.test/v1",
+			Model:              "test-model",
+			Language:           "zh",
+			ColorMode:          "auto",
+			Theme:              "default",
+			SkillsDir:          "skills",
+			SessionFile:        ".monet/session.json",
+			RequestTimeoutSec:  300,
+			MaxHistoryMessages: 12,
+			MaxSteps:           8,
+			APIKey:             "secret",
+		},
+		config.Metadata{
+			LoadedPaths:           []string{"/tmp/workspace/.monet.json"},
+			SelectedProfile:       "ark",
+			SelectedProfileSource: "config field default_profile",
+		},
+		map[string]bool{"api-key": true},
+		"secret",
+	)
+
+	handled, err := maybePrintConfigReport(&stdout, true, report)
+	if err != nil {
+		t.Fatalf("print config report: %v", err)
+	}
+	if !handled {
+		t.Fatal("expected report branch to be handled")
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
+		t.Fatalf("expected valid json report, got err=%v output=%q", err, stdout.String())
+	}
+	if got := decoded["selected_profile"]; got != "ark" {
+		t.Fatalf("expected selected_profile ark, got %#v", got)
+	}
+	apiKey, ok := decoded["api_key"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected api_key object, got %#v", decoded["api_key"])
+	}
+	if got := apiKey["source"]; got != "flag" {
+		t.Fatalf("expected api key source flag, got %#v", got)
 	}
 }
 

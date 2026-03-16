@@ -63,6 +63,14 @@ type File struct {
 	Profiles       map[string]Partial `json:"profiles,omitempty"`
 }
 
+// Metadata captures the non-secret resolution details that are useful for
+// startup diagnostics and config inspection.
+type Metadata struct {
+	LoadedPaths           []string
+	SelectedProfile       string
+	SelectedProfileSource string
+}
+
 func Load() Env {
 	settings := Merge(Defaults(), LoadEnvOverrides())
 	return Env{
@@ -131,38 +139,52 @@ func ExampleFile() (string, error) {
 // variables. Command-line flags are layered on top later in cmd/monet after
 // flag parsing.
 func Resolve(workspaceRoot, explicitPath, explicitProfile string) (Settings, []string, error) {
+	settings, metadata, err := ResolveWithMetadata(workspaceRoot, explicitPath, explicitProfile)
+	if err != nil {
+		return Settings{}, metadata.LoadedPaths, err
+	}
+	return settings, metadata.LoadedPaths, nil
+}
+
+// ResolveWithMetadata applies the same precedence rules as Resolve while also
+// returning the non-secret config metadata used by CLI diagnostics.
+func ResolveWithMetadata(workspaceRoot, explicitPath, explicitProfile string) (Settings, Metadata, error) {
 	settings := Defaults()
 	paths, err := discoverConfigPaths(workspaceRoot, explicitPath)
 	if err != nil {
-		return Settings{}, nil, err
+		return Settings{}, Metadata{}, err
 	}
 
-	loaded := make([]string, 0, len(paths))
+	metadata := Metadata{
+		LoadedPaths: make([]string, 0, len(paths)),
+	}
 	var defaultProfile *string
 	profiles := make(map[string]Partial)
 	for _, path := range paths {
 		file, err := LoadFile(path)
 		if err != nil {
-			return Settings{}, loaded, fmt.Errorf("load config file %s: %w", path, err)
+			return Settings{}, metadata, fmt.Errorf("load config file %s: %w", path, err)
 		}
 		settings = Merge(settings, file.Partial)
 		if file.DefaultProfile != nil {
 			defaultProfile = file.DefaultProfile
 		}
 		mergeNamedProfiles(profiles, file.Profiles)
-		loaded = append(loaded, path)
+		metadata.LoadedPaths = append(metadata.LoadedPaths, path)
 	}
 
 	if name, source := resolveProfileName(defaultProfile, explicitProfile); name != "" {
+		metadata.SelectedProfile = name
+		metadata.SelectedProfileSource = source
 		profile, ok := profiles[name]
 		if !ok {
-			return Settings{}, loaded, fmt.Errorf("selected profile %q from %s was not found", name, source)
+			return Settings{}, metadata, fmt.Errorf("selected profile %q from %s was not found", name, source)
 		}
 		settings = Merge(settings, profile)
 	}
 	settings = applyConfiguredAPIKey(settings)
 	settings = Merge(settings, LoadEnvOverrides())
-	return settings, loaded, nil
+	return settings, metadata, nil
 }
 
 func LoadFile(path string) (File, error) {

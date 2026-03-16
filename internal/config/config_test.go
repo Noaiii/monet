@@ -195,6 +195,33 @@ func TestResolveExplicitProfileOverridesEnvProfile(t *testing.T) {
 	}
 }
 
+func TestResolveWithMetadataReportsSelectedProfile(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"default_profile":"ark",
+		"profiles":{
+			"ark":{"model":"ark-code"}
+		}
+	}`)
+
+	settings, metadata, err := ResolveWithMetadata(workspace, "", "")
+	if err != nil {
+		t.Fatalf("resolve with metadata: %v", err)
+	}
+	if settings.Model != "ark-code" {
+		t.Fatalf("expected selected profile model, got %q", settings.Model)
+	}
+	if metadata.SelectedProfile != "ark" {
+		t.Fatalf("expected selected profile ark, got %q", metadata.SelectedProfile)
+	}
+	if metadata.SelectedProfileSource != "config field default_profile" {
+		t.Fatalf("unexpected selected profile source: %q", metadata.SelectedProfileSource)
+	}
+	if len(metadata.LoadedPaths) != 1 {
+		t.Fatalf("expected one loaded path, got %v", metadata.LoadedPaths)
+	}
+}
+
 func TestResolveMergesProfileDefinitionsAcrossConfigFiles(t *testing.T) {
 	workspace := t.TempDir()
 	home := t.TempDir()

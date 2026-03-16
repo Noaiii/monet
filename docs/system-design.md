@@ -130,6 +130,7 @@
 - profile 只激活一个，避免多个 provider 预设叠加导致含义漂移
 - `api_key_env` 可由基础层或 profile 提供，用于指定默认读取哪个环境变量作为 API key
 - `OPENAI_API_KEY` 与 `-api-key` 仍保留更高优先级，避免破坏已有使用习惯
+- `-show-config` 会输出一份不含密钥明文的配置诊断 JSON，便于排查 profile、配置文件和启动参数问题
 
 ### 5.2 Agent Runtime
 
