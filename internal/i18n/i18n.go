@@ -10,125 +10,128 @@ type Messages struct {
 }
 
 type catalog struct {
-	assistantLanguageInstruction     string
-	interactiveTitle                 string
-	interactiveIntro                 string
-	activeSkills                     func([]string) string
-	sessionCleared                   string
-	assistantLabel                   string
-	helpLines                        []string
-	noSkillsFound                    string
-	noActiveSkills                   string
-	skillActivated                   func(string) string
-	skillsCleared                    string
-	skillCommandUsageError           string
-	skillUseUsage                    string
-	unknownSkillSubcommand           func(string) string
-	approveTool                      func(string) string
-	approveOptions                   string
-	approvalRisk                     func(string) string
-	approvalSummary                  func(string) string
-	approvalReason                   func(string) string
-	approvalInputRetry               string
-	approvalRequiredNonInteractive   func(string, string) string
-	approvalDenied                   func(string) string
-	approvalCommand                  func(string) string
-	approvalPatchPreview             func(string) string
-	approvalPaths                    func(string) string
-	approvalCommitMessage            func(string) string
-	approvalCommitIncludes           func(string) string
-	approvalCommitExcludes           func(int, int) string
-	approvalCommitNoStagedChanges    string
-	approvalNoArguments              string
-	approvalWarningProtectedBranch   func(string) string
-	approvalWarningDetachedHead      string
-	approvalReasonReadOnlyCommand    string
-	approvalReasonCommandMayChange   string
-	approvalReasonDangerousCommand   func(string) string
-	approvalReasonPatchEditsFiles    func(int) string
-	approvalReasonPatchDeletesFiles  func(int) string
-	approvalReasonPatchTouchesMany   func(int) string
-	approvalReasonGitAddScoped       func(int) string
-	approvalReasonGitAddBroad        func(int) string
-	approvalReasonGitCommit          string
-	approvalReasonMalformedRequest   string
-	planHeader                       string
-	planStepRunning                  func(int, int, string) string
-	planStepCompleted                func(int, int, string) string
-	waitingForResponse               string
-	runningTool                      func(string) string
-	toolFailed                       func(string) string
-	taskFailed                       string
-	failureReason                    func(string) string
-	failureSuggestion                func(string) string
-	failureProgress                  func(string) string
-	failureNoWorkspaceChanges        string
-	suggestionMalformedToolArguments string
-	suggestionRegeneratePatch        string
-	suggestionNarrowTaskOrContinue   string
-	suggestionRetryProvider          string
-	suggestionInspectAndRetry        func(string) string
-	suggestionRetryOrRefine          string
-	choiceHeader                     string
-	choicePrompt                     string
-	choiceInputRetry                 string
-	choiceSelected                   func(string) string
-	choiceRequiredNonInteractive     string
-	userInputHeader                  string
-	userInputPrompt                  string
-	userInputRetry                   string
-	userInputReceived                string
-	userInputRequiredNonInteractive  string
-	taskControlHint                  string
-	taskBusyUseCommands              string
-	taskCancellationRequested        string
-	taskCancelled                    string
-	taskPauseRequested               string
-	taskPaused                       string
-	taskInputQueued                  string
-	taskContinuingQueuedInput        string
-	taskQueuedInputDroppedAfterError string
-	taskQueuedInputPreserved         string
-	taskToolFailureContinuing        string
-	noRetryAvailable                 string
-	noContinuableTask                string
-	recoveryBoundaryPrompt           func(string) string
-	recoveryBoundaryPlan             func(string) string
-	recoveryHint                     string
-	recoveryHintContinue             string
-	recoveryHintRetry                string
-	noActiveTask                     string
-	statusHeader                     string
-	statusUsageSummary               func(int, int, int) string
-	statusTaskObjective              func(string) string
-	statusTaskConstraint             func(string) string
-	statusTaskDecision               func(string) string
-	statusTaskProgress               func(string) string
-	statusTaskRisk                   func(string) string
-	statusTaskNextStep               func(string) string
-	statusPhaseWaitingModel          string
-	statusPhasePlanning              string
-	statusPhaseRunning               string
-	statusPhaseAssistant             string
-	statusPhaseTool                  func(string) string
-	statusPhasePlanStep              string
-	statusQueuedInput                func(string) string
-	statusBranch                     func(string) string
-	statusDetachedHead               string
-	statusWorkspaceClean             string
-	statusWorkspaceDirty             func(int, int, int) string
-	statusWorkspaceUnavailable       func(string) string
-	statusCurrentTool                func(string) string
-	statusCurrentStep                func(int, int, string) string
-	noPendingPlan                    string
-	planCleared                      string
-	planSkipped                      func(string) string
-	planMoved                        func(int, int) string
-	planMoveUsage                    string
-	planCommandUsageError            string
-	planBusyCancelFirst              string
-	planRunPrompt                    string
-	usageSummary                     func(int, int, int, int, int, int) string
+	assistantLanguageInstruction         string
+	interactiveTitle                     string
+	interactiveIntro                     string
+	activeSkills                         func([]string) string
+	sessionCleared                       string
+	assistantLabel                       string
+	helpLines                            []string
+	noSkillsFound                        string
+	noActiveSkills                       string
+	skillActivated                       func(string) string
+	skillsCleared                        string
+	skillCommandUsageError               string
+	skillUseUsage                        string
+	unknownSkillSubcommand               func(string) string
+	approveTool                          func(string) string
+	approveOptions                       string
+	approvalRisk                         func(string) string
+	approvalSummary                      func(string) string
+	approvalReason                       func(string) string
+	approvalInputRetry                   string
+	approvalRequiredNonInteractive       func(string, string) string
+	approvalDenied                       func(string) string
+	approvalCommand                      func(string) string
+	approvalPatchPreview                 func(string) string
+	approvalPaths                        func(string) string
+	approvalCommitMessage                func(string) string
+	approvalCommitIncludes               func(string) string
+	approvalCommitExcludes               func(int, int) string
+	approvalCommitNoStagedChanges        string
+	approvalNoArguments                  string
+	approvalWarningProtectedBranch       func(string) string
+	approvalWarningDetachedHead          string
+	approvalReasonReadOnlyCommand        string
+	approvalReasonCommandMayChange       string
+	approvalReasonDangerousCommand       func(string) string
+	approvalReasonPatchEditsFiles        func(int) string
+	approvalReasonPatchDeletesFiles      func(int) string
+	approvalReasonPatchTouchesMany       func(int) string
+	approvalReasonGitAddScoped           func(int) string
+	approvalReasonGitAddBroad            func(int) string
+	approvalReasonGitCommit              string
+	approvalReasonMalformedRequest       string
+	planHeader                           string
+	planStepRunning                      func(int, int, string) string
+	planStepCompleted                    func(int, int, string) string
+	waitingForResponse                   string
+	runningTool                          func(string) string
+	toolFailed                           func(string) string
+	taskFailed                           string
+	failureReason                        func(string) string
+	failureReasonProviderRequestTimeout  func(string) string
+	failureReasonProviderResponseTimeout func(string) string
+	failureReasonProviderStreamTimeout   string
+	failureSuggestion                    func(string) string
+	failureProgress                      func(string) string
+	failureNoWorkspaceChanges            string
+	suggestionMalformedToolArguments     string
+	suggestionRegeneratePatch            string
+	suggestionNarrowTaskOrContinue       string
+	suggestionRetryProvider              string
+	suggestionInspectAndRetry            func(string) string
+	suggestionRetryOrRefine              string
+	choiceHeader                         string
+	choicePrompt                         string
+	choiceInputRetry                     string
+	choiceSelected                       func(string) string
+	choiceRequiredNonInteractive         string
+	userInputHeader                      string
+	userInputPrompt                      string
+	userInputRetry                       string
+	userInputReceived                    string
+	userInputRequiredNonInteractive      string
+	taskControlHint                      string
+	taskBusyUseCommands                  string
+	taskCancellationRequested            string
+	taskCancelled                        string
+	taskPauseRequested                   string
+	taskPaused                           string
+	taskInputQueued                      string
+	taskContinuingQueuedInput            string
+	taskQueuedInputDroppedAfterError     string
+	taskQueuedInputPreserved             string
+	taskToolFailureContinuing            string
+	noRetryAvailable                     string
+	noContinuableTask                    string
+	recoveryBoundaryPrompt               func(string) string
+	recoveryBoundaryPlan                 func(string) string
+	recoveryHint                         string
+	recoveryHintContinue                 string
+	recoveryHintRetry                    string
+	noActiveTask                         string
+	statusHeader                         string
+	statusUsageSummary                   func(int, int, int) string
+	statusTaskObjective                  func(string) string
+	statusTaskConstraint                 func(string) string
+	statusTaskDecision                   func(string) string
+	statusTaskProgress                   func(string) string
+	statusTaskRisk                       func(string) string
+	statusTaskNextStep                   func(string) string
+	statusPhaseWaitingModel              string
+	statusPhasePlanning                  string
+	statusPhaseRunning                   string
+	statusPhaseAssistant                 string
+	statusPhaseTool                      func(string) string
+	statusPhasePlanStep                  string
+	statusQueuedInput                    func(string) string
+	statusBranch                         func(string) string
+	statusDetachedHead                   string
+	statusWorkspaceClean                 string
+	statusWorkspaceDirty                 func(int, int, int) string
+	statusWorkspaceUnavailable           func(string) string
+	statusCurrentTool                    func(string) string
+	statusCurrentStep                    func(int, int, string) string
+	noPendingPlan                        string
+	planCleared                          string
+	planSkipped                          func(string) string
+	planMoved                            func(int, int) string
+	planMoveUsage                        string
+	planCommandUsageError                string
+	planBusyCancelFirst                  string
+	planRunPrompt                        string
+	usageSummary                         func(int, int, int, int, int, int) string
 }
 
 var catalogs = map[string]catalog{
@@ -228,6 +231,13 @@ var catalogs = map[string]catalog{
 			}
 			return "原因: " + reason
 		},
+		failureReasonProviderRequestTimeout: func(timeout string) string {
+			return "原因: 在 " + timeout + " 内未等到模型开始响应，请求已超时。"
+		},
+		failureReasonProviderResponseTimeout: func(timeout string) string {
+			return "原因: 在 " + timeout + " 内未读完整个模型响应，请求已超时。"
+		},
+		failureReasonProviderStreamTimeout: "原因: 在请求超时时间内未读完整个流式响应，当前轮已超时。",
 		failureSuggestion: func(suggestion string) string {
 			if strings.TrimSpace(suggestion) == "" {
 				return ""
@@ -427,6 +437,13 @@ var catalogs = map[string]catalog{
 			}
 			return "Reason: " + reason
 		},
+		failureReasonProviderRequestTimeout: func(timeout string) string {
+			return "Reason: the provider did not start responding within " + timeout + ", so the request timed out."
+		},
+		failureReasonProviderResponseTimeout: func(timeout string) string {
+			return "Reason: the provider response was not fully read within " + timeout + ", so the request timed out."
+		},
+		failureReasonProviderStreamTimeout: "Reason: the streaming response was not fully read before the request timeout expired.",
 		failureSuggestion: func(suggestion string) string {
 			if strings.TrimSpace(suggestion) == "" {
 				return ""
@@ -745,6 +762,18 @@ func (m Messages) TaskFailed() string {
 
 func (m Messages) FailureReason(reason string) string {
 	return m.catalog().failureReason(reason)
+}
+
+func (m Messages) FailureReasonProviderRequestTimeout(timeout string) string {
+	return m.catalog().failureReasonProviderRequestTimeout(timeout)
+}
+
+func (m Messages) FailureReasonProviderResponseTimeout(timeout string) string {
+	return m.catalog().failureReasonProviderResponseTimeout(timeout)
+}
+
+func (m Messages) FailureReasonProviderStreamTimeout() string {
+	return m.catalog().failureReasonProviderStreamTimeout
 }
 
 func (m Messages) FailureSuggestion(suggestion string) string {

@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -16,11 +18,12 @@ import (
 )
 
 type Client struct {
-	baseURL    string
-	apiKey     string
-	apiKeyEnv  string
-	model      string
-	httpClient *http.Client
+	baseURL        string
+	apiKey         string
+	apiKeyEnv      string
+	model          string
+	requestTimeout time.Duration
+	httpClient     *http.Client
 }
 
 const defaultRequestTimeout = 5 * time.Minute
@@ -32,12 +35,13 @@ func NewClient(baseURL, apiKey, model string, requestTimeout time.Duration) *Cli
 	}
 
 	return &Client{
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		apiKey:    strings.TrimSpace(apiKey),
-		apiKeyEnv: defaultAPIKeyEnv,
-		model:     strings.TrimSpace(model),
+		baseURL:        strings.TrimRight(baseURL, "/"),
+		apiKey:         strings.TrimSpace(apiKey),
+		apiKeyEnv:      defaultAPIKeyEnv,
+		model:          strings.TrimSpace(model),
+		requestTimeout: requestTimeout,
 		httpClient: &http.Client{
-			Timeout: requestTimeout,
+			Timeout: 0,
 		},
 	}
 }
@@ -148,6 +152,25 @@ type toolCallAccumulator struct {
 	arguments strings.Builder
 }
 
+type providerTimeoutError struct {
+	stage   string
+	timeout time.Duration
+}
+
+func (e providerTimeoutError) Error() string {
+	timeoutText := formatTimeout(e.timeout)
+	switch e.stage {
+	case "send_request":
+		return fmt.Sprintf("provider request timed out after %s before the model started responding", timeoutText)
+	case "read_response":
+		return fmt.Sprintf("provider response timed out after %s while reading the response body", timeoutText)
+	case "read_stream":
+		return fmt.Sprintf("model response timed out after %s while reading the streaming output", timeoutText)
+	default:
+		return fmt.Sprintf("provider request timed out after %s", timeoutText)
+	}
+}
+
 func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, error) {
 	if c.apiKey == "" {
 		return llm.Response{}, c.missingAPIKeyError()
@@ -158,6 +181,8 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 	if c.model == "" {
 		return llm.Response{}, fmt.Errorf("model is empty")
 	}
+	ctx, cancel := c.withRequestTimeout(ctx)
+	defer cancel()
 
 	payload := buildChatRequest(c.model, req)
 
@@ -175,13 +200,13 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return llm.Response{}, fmt.Errorf("send request: %w", err)
+		return llm.Response{}, c.wrapRequestError("send_request", "send request", err)
 	}
 	defer httpResp.Body.Close()
 
 	respBody, err := io.ReadAll(httpResp.Body)
 	if err != nil {
-		return llm.Response{}, fmt.Errorf("read response: %w", err)
+		return llm.Response{}, c.wrapRequestError("read_response", "read response", err)
 	}
 
 	if httpResp.StatusCode >= 400 {
@@ -233,6 +258,8 @@ func (c *Client) CreateStream(ctx context.Context, req llm.Request, onChunk func
 	if c.model == "" {
 		return llm.Response{}, fmt.Errorf("model is empty")
 	}
+	ctx, cancel := c.withRequestTimeout(ctx)
+	defer cancel()
 
 	payload := buildChatRequest(c.model, req)
 	payload.Stream = true
@@ -244,7 +271,11 @@ func (c *Client) CreateStream(ctx context.Context, req llm.Request, onChunk func
 	}
 	defer resp.Body.Close()
 
-	return decodeStreamingResponse(resp.Body, onChunk)
+	out, err := decodeStreamingResponse(resp.Body, onChunk)
+	if err != nil {
+		return llm.Response{}, c.wrapRequestError("read_stream", "read stream", err)
+	}
+	return out, nil
 }
 
 func buildChatRequest(model string, req llm.Request) chatRequest {
@@ -326,7 +357,7 @@ func (c *Client) doRequest(ctx context.Context, payload chatRequest) (*http.Resp
 
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, nil, fmt.Errorf("send request: %w", err)
+		return nil, nil, c.wrapRequestError("send_request", "send request", err)
 	}
 	if httpResp.StatusCode < 400 {
 		return httpResp, nil, nil
@@ -335,7 +366,7 @@ func (c *Client) doRequest(ctx context.Context, payload chatRequest) (*http.Resp
 	respBody, err := io.ReadAll(httpResp.Body)
 	if err != nil {
 		httpResp.Body.Close()
-		return nil, nil, fmt.Errorf("read response: %w", err)
+		return nil, nil, c.wrapRequestError("read_response", "read response", err)
 	}
 	return httpResp, respBody, nil
 }
@@ -387,6 +418,44 @@ func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error
 			return acc.response(), nil
 		}
 	}
+}
+
+func (c *Client) withRequestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.requestTimeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, c.requestTimeout)
+}
+
+func (c *Client) wrapRequestError(stage, prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if isTimeoutError(err) {
+		return providerTimeoutError{stage: stage, timeout: c.requestTimeout}
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func formatTimeout(timeout time.Duration) string {
+	if timeout <= 0 {
+		return "the configured limit"
+	}
+	if timeout%time.Second == 0 {
+		return timeout.String()
+	}
+	return timeout.Round(time.Millisecond).String()
 }
 
 func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm.StreamChunk) error) (bool, error) {

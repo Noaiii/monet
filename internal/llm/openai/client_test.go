@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -227,8 +228,47 @@ func TestCreateStreamParsesToolCalls(t *testing.T) {
 	}
 }
 
+func TestCreateStreamReturnsFriendlyTimeoutError(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", 2*time.Second)
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(timeoutReader{
+				read: func(p []byte) (int, error) {
+					return 0, context.DeadlineExceeded
+				},
+			}),
+		}, nil
+	})
+
+	_, err := client.CreateStream(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	}, nil)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if !strings.Contains(err.Error(), "model response timed out after 2s") {
+		t.Fatalf("expected friendly timeout message, got %q", err.Error())
+	}
+	if strings.Contains(err.Error(), "Client.Timeout") {
+		t.Fatalf("expected raw Go timeout to be hidden, got %q", err.Error())
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+type timeoutReader struct {
+	read func([]byte) (int, error)
+}
+
+func (r timeoutReader) Read(p []byte) (int, error) {
+	if r.read != nil {
+		return r.read(p)
+	}
+	return 0, errors.New("unexpected read")
 }

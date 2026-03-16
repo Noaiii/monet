@@ -32,6 +32,9 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.FailureReason("decode args"); got != "原因: decode args" {
 		t.Fatalf("unexpected failure reason: %q", got)
 	}
+	if got := msgs.FailureReasonProviderStreamTimeout(); got != "原因: 在请求超时时间内未读完整个流式响应，当前轮已超时。" {
+		t.Fatalf("unexpected provider stream timeout text: %q", got)
+	}
 	if got := msgs.ApprovalRisk("high"); got != "风险等级: 高" {
 		t.Fatalf("unexpected approval risk text: %q", got)
 	}

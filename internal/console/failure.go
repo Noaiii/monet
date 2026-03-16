@@ -24,9 +24,22 @@ func SummarizeFailure(messages i18n.Messages, toolName, reason, progress string)
 
 	return FailureSummary{
 		Title:      title,
-		Reason:     messages.FailureReason(reason),
+		Reason:     normalizeFailureReason(messages, reason),
 		Suggestion: messages.FailureSuggestion(suggestionFor(messages, toolName, reason)),
 		Progress:   progressLine(messages, toolName, reason, progress),
+	}
+}
+
+func normalizeFailureReason(messages i18n.Messages, reason string) string {
+	switch {
+	case strings.HasPrefix(reason, "provider request timed out after "):
+		return messages.FailureReasonProviderRequestTimeout(extractTimeoutText(reason))
+	case strings.HasPrefix(reason, "provider response timed out after "):
+		return messages.FailureReasonProviderResponseTimeout(extractTimeoutText(reason))
+	case strings.HasPrefix(reason, "model response timed out after ") && strings.Contains(reason, "streaming output"):
+		return messages.FailureReasonProviderStreamTimeout()
+	default:
+		return messages.FailureReason(reason)
 	}
 }
 
@@ -40,13 +53,30 @@ func suggestionFor(messages i18n.Messages, toolName, reason string) string {
 		return messages.SuggestionRegeneratePatch()
 	case strings.Contains(lower, "maximum step count exceeded"):
 		return messages.SuggestionNarrowTaskOrContinue()
-	case strings.Contains(lower, "provider error"), strings.Contains(lower, "send request"), strings.Contains(lower, "read stream"), strings.Contains(lower, "decode response"):
+	case strings.Contains(lower, "provider error"),
+		strings.Contains(lower, "send request"),
+		strings.Contains(lower, "read stream"),
+		strings.Contains(lower, "decode response"),
+		strings.Contains(lower, "timed out after"):
 		return messages.SuggestionRetryProvider()
 	case toolName != "":
 		return messages.SuggestionInspectAndRetry(toolName)
 	default:
 		return messages.SuggestionRetryOrRefine()
 	}
+}
+
+func extractTimeoutText(reason string) string {
+	const marker = " after "
+	index := strings.Index(reason, marker)
+	if index < 0 {
+		return "the configured timeout"
+	}
+	rest := reason[index+len(marker):]
+	if cut := strings.Index(rest, " "); cut > 0 {
+		return rest[:cut]
+	}
+	return "the configured timeout"
 }
 
 func progressLine(messages i18n.Messages, toolName, reason, progress string) string {
