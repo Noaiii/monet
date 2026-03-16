@@ -295,6 +295,7 @@
 
 - 支持在配置文件中声明 `default_profile` 与 `profiles`
 - 支持通过 `MONET_PROFILE` 或 `-profile` 切换常用 provider / model 组合
+- 支持通过 `-print-config-example` 输出一份可直接修改的示例配置
 - 支持通过 `api_key_env` 为不同 profile 绑定不同的 API key 环境变量
 - 在缺失 API key 时，会优先提示当前 profile 绑定的环境变量名称
 
@@ -302,7 +303,7 @@
 
 - 错误 provider 配置时更可理解的启动反馈
 - profile 不存在或缺少其他关键配置时更直接的修复建议
-- 示例配置与首次启动指引
+- 首次启动指引
 
 ### 10.4 Git / PR 工作流
 

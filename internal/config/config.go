@@ -91,6 +91,41 @@ func Defaults() Settings {
 	}
 }
 
+// ExampleFile returns a compact starter config that demonstrates base settings,
+// named profiles, and profile-specific API key environment variables.
+func ExampleFile() (string, error) {
+	cfg := File{
+		Partial: Partial{
+			Language:          stringValue("zh"),
+			ColorMode:         stringValue("auto"),
+			Theme:             stringValue("ocean"),
+			RequestTimeoutSec: intValue(300),
+			MaxSteps:          intValue(12),
+			AllowShell:        boolValue(false),
+			AutoApprove:       boolValue(false),
+		},
+		DefaultProfile: stringValue("ark"),
+		Profiles: map[string]Partial{
+			"ark": {
+				BaseURL:   stringValue("https://ark.cn-beijing.volces.com/api/coding/v3"),
+				Model:     stringValue("ark-code-latest"),
+				APIKeyEnv: stringValue("ARK_CODE_API_KEY"),
+			},
+			"openai": {
+				BaseURL:   stringValue("https://api.openai.com/v1"),
+				Model:     stringValue("gpt-4.1-mini"),
+				APIKeyEnv: stringValue("OPENAI_API_KEY"),
+			},
+		},
+	}
+
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal example config: %w", err)
+	}
+	return string(data), nil
+}
+
 // Resolve applies Monet's runtime config precedence:
 // defaults < config file base settings < selected profile < environment
 // variables. Command-line flags are layered on top later in cmd/monet after
@@ -274,6 +309,18 @@ func envIntPtr(key string) *int {
 		return nil
 	}
 	return &parsed
+}
+
+func stringValue(value string) *string {
+	return &value
+}
+
+func intValue(value int) *int {
+	return &value
+}
+
+func boolValue(value bool) *bool {
+	return &value
 }
 
 func defaultLanguage() string {

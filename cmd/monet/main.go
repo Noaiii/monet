@@ -33,29 +33,33 @@ func main() {
 
 func run() error {
 	var (
-		root        = flag.String("root", ".", "workspace root")
-		configFile  = flag.String("config", "", "optional config file path; defaults to ~/.config/monet/config.json and <root>/.monet.json when present")
-		profileName = flag.String("profile", "", "named config profile; overrides default_profile and MONET_PROFILE")
-		skillsDir   = flag.String("skills-dir", "", "skills directory, relative to the workspace root unless absolute")
-		sessionFile = flag.String("session-file", "", "path to save session state for later resume; defaults to .monet/session.json when unset")
-		logFile     = flag.String("log-file", "", "optional JSONL task log file")
-		resume      = flag.Bool("resume", false, "resume from the existing session file")
-		language    = flag.String("lang", "", "output language: zh or en")
-		colorMode   = flag.String("color", "", "color mode: auto, always, never")
-		themeName   = flag.String("theme", "", "interactive color theme: default, ocean, sunset")
-		prompt      = flag.String("prompt", "", "task prompt")
-		model       = flag.String("model", "", "model name")
-		baseURL     = flag.String("base-url", "", "OpenAI-compatible API base URL")
-		apiKey      = flag.String("api-key", "", "API key (or use OPENAI_API_KEY)")
-		autoApprove = flag.Bool("auto-approve", false, "automatically approve edit and shell actions")
-		allowShell  = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
-		reqTimeout  = flag.Int("request-timeout-sec", 0, "HTTP request timeout in seconds for provider calls")
-		maxHistory  = flag.Int("max-history-messages", 0, "maximum recent messages to keep before compacting older history")
-		maxSteps    = flag.Int("max-steps", 0, "maximum tool-call rounds")
+		root               = flag.String("root", ".", "workspace root")
+		configFile         = flag.String("config", "", "optional config file path; defaults to ~/.config/monet/config.json and <root>/.monet.json when present")
+		profileName        = flag.String("profile", "", "named config profile; overrides default_profile and MONET_PROFILE")
+		printConfigExample = flag.Bool("print-config-example", false, "print an example config JSON and exit")
+		skillsDir          = flag.String("skills-dir", "", "skills directory, relative to the workspace root unless absolute")
+		sessionFile        = flag.String("session-file", "", "path to save session state for later resume; defaults to .monet/session.json when unset")
+		logFile            = flag.String("log-file", "", "optional JSONL task log file")
+		resume             = flag.Bool("resume", false, "resume from the existing session file")
+		language           = flag.String("lang", "", "output language: zh or en")
+		colorMode          = flag.String("color", "", "color mode: auto, always, never")
+		themeName          = flag.String("theme", "", "interactive color theme: default, ocean, sunset")
+		prompt             = flag.String("prompt", "", "task prompt")
+		model              = flag.String("model", "", "model name")
+		baseURL            = flag.String("base-url", "", "OpenAI-compatible API base URL")
+		apiKey             = flag.String("api-key", "", "API key (or use OPENAI_API_KEY)")
+		autoApprove        = flag.Bool("auto-approve", false, "automatically approve edit and shell actions")
+		allowShell         = flag.Bool("allow-shell", false, "allow the agent to run shell commands")
+		reqTimeout         = flag.Int("request-timeout-sec", 0, "HTTP request timeout in seconds for provider calls")
+		maxHistory         = flag.Int("max-history-messages", 0, "maximum recent messages to keep before compacting older history")
+		maxSteps           = flag.Int("max-steps", 0, "maximum tool-call rounds")
 	)
 	var skillFlags stringListFlag
 	flag.Var(&skillFlags, "skill", "activate a skill by name; can be repeated or comma-separated")
 	flag.Parse()
+	if handled, err := maybePrintConfigExample(os.Stdout, *printConfigExample); handled || err != nil {
+		return err
+	}
 
 	invocation, err := resolveInvocation(*prompt, flag.Args(), os.Stdin, isTerminal(os.Stdin))
 	if err != nil {
@@ -326,6 +330,18 @@ func validateRuntimeSettings(settings config.Settings) error {
 	default:
 		return nil
 	}
+}
+
+func maybePrintConfigExample(out io.Writer, enabled bool) (bool, error) {
+	if !enabled {
+		return false, nil
+	}
+	example, err := config.ExampleFile()
+	if err != nil {
+		return true, err
+	}
+	_, err = fmt.Fprintln(out, example)
+	return true, err
 }
 
 func loadNamedSkills(store *skills.Store, names []string) ([]skills.Skill, error) {

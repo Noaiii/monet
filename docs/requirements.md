@@ -497,6 +497,7 @@ echo "帮我总结这个仓库" | ./monet ...
 
 - 自动发现 `~/.config/monet/config.json` 与 `<root>/.monet.json`
 - 支持 `-config` 显式路径
+- 支持 `-print-config-example` 输出示例配置
 - 已支持模型、语言、主题、日志、会话、shell 能力等常用选项的 JSON 配置
 - 已支持 `default_profile`、`profiles`、`MONET_PROFILE` 与 `-profile`
 - 已支持通过 `api_key_env` 为不同 profile 选择不同的 API key 环境变量

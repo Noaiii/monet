@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,6 +281,24 @@ func TestResolveRejectsMissingSelectedProfile(t *testing.T) {
 func TestResolveRejectsMissingExplicitConfig(t *testing.T) {
 	if _, _, err := Resolve(t.TempDir(), filepath.Join(t.TempDir(), "missing.json"), ""); err == nil {
 		t.Fatal("expected missing config error")
+	}
+}
+
+func TestExampleFileProducesValidJSON(t *testing.T) {
+	example, err := ExampleFile()
+	if err != nil {
+		t.Fatalf("example file: %v", err)
+	}
+
+	var cfg File
+	if err := json.Unmarshal([]byte(example), &cfg); err != nil {
+		t.Fatalf("example file is not valid json: %v", err)
+	}
+	if cfg.DefaultProfile == nil || *cfg.DefaultProfile == "" {
+		t.Fatalf("expected default profile in example, got %+v", cfg.DefaultProfile)
+	}
+	if len(cfg.Profiles) == 0 {
+		t.Fatalf("expected named profiles in example, got %+v", cfg.Profiles)
 	}
 }
 

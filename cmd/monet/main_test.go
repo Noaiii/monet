@@ -75,6 +75,25 @@ func TestResolveInvocationMissing(t *testing.T) {
 	}
 }
 
+func TestMaybePrintConfigExample(t *testing.T) {
+	var stdout bytes.Buffer
+
+	handled, err := maybePrintConfigExample(&stdout, true)
+	if err != nil {
+		t.Fatalf("print config example: %v", err)
+	}
+	if !handled {
+		t.Fatal("expected example branch to be handled")
+	}
+	out := stdout.String()
+	if !strings.Contains(out, `"default_profile"`) {
+		t.Fatalf("expected default_profile in example output, got %q", out)
+	}
+	if !strings.Contains(out, `"profiles"`) {
+		t.Fatalf("expected profiles in example output, got %q", out)
+	}
+}
+
 func TestRunInteractiveClearAndExit(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
