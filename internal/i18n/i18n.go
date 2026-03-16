@@ -101,6 +101,7 @@ type catalog struct {
 	statusTaskObjective              func(string) string
 	statusTaskConstraint             func(string) string
 	statusTaskDecision               func(string) string
+	statusTaskProgress               func(string) string
 	statusTaskRisk                   func(string) string
 	statusTaskNextStep               func(string) string
 	statusPhaseWaitingModel          string
@@ -285,6 +286,7 @@ var catalogs = map[string]catalog{
 		statusTaskObjective:     func(objective string) string { return "当前任务目标: " + objective },
 		statusTaskConstraint:    func(constraint string) string { return "最近约束: " + constraint },
 		statusTaskDecision:      func(decision string) string { return "最近决策: " + decision },
+		statusTaskProgress:      func(progress string) string { return "最近进展: " + progress },
 		statusTaskRisk:          func(risk string) string { return "当前阻塞: " + risk },
 		statusTaskNextStep:      func(next string) string { return "下一步: " + next },
 		statusPhaseWaitingModel: "当前阶段: 正在等待模型响应",
@@ -481,6 +483,7 @@ var catalogs = map[string]catalog{
 		statusTaskObjective:     func(objective string) string { return "Task objective: " + objective },
 		statusTaskConstraint:    func(constraint string) string { return "Latest constraint: " + constraint },
 		statusTaskDecision:      func(decision string) string { return "Latest decision: " + decision },
+		statusTaskProgress:      func(progress string) string { return "Latest progress: " + progress },
 		statusTaskRisk:          func(risk string) string { return "Current blocker: " + risk },
 		statusTaskNextStep:      func(next string) string { return "Next step: " + next },
 		statusPhaseWaitingModel: "Current phase: waiting for the model response",
@@ -900,6 +903,10 @@ func (m Messages) StatusTaskConstraint(constraint string) string {
 
 func (m Messages) StatusTaskDecision(decision string) string {
 	return m.catalog().statusTaskDecision(decision)
+}
+
+func (m Messages) StatusTaskProgress(progress string) string {
+	return m.catalog().statusTaskProgress(progress)
 }
 
 func (m Messages) StatusTaskRisk(risk string) string {

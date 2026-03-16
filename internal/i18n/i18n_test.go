@@ -98,6 +98,9 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusTaskDecision("日志格式选哪个？ => JSONL"); got != "最近决策: 日志格式选哪个？ => JSONL" {
 		t.Fatalf("unexpected status task decision text: %q", got)
 	}
+	if got := msgs.StatusTaskProgress("1. 保存 runtime checkpoint"); got != "最近进展: 1. 保存 runtime checkpoint" {
+		t.Fatalf("unexpected status task progress text: %q", got)
+	}
 	if got := msgs.StatusBranch("main"); got != "当前分支: main" {
 		t.Fatalf("unexpected status branch text: %q", got)
 	}

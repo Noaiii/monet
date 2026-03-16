@@ -413,6 +413,7 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 		Objective:   "修复长任务恢复问题",
 		Constraints: []string{"保留中英文输出"},
 		Decisions:   []string{"日志格式选哪个？ => JSONL - 便于排查"},
+		Progress:    []string{"1. 保存 runtime checkpoint"},
 		NextStep:    "2/3 持久化运行中状态",
 	}, TaskSnapshot{
 		Active: true,
@@ -427,6 +428,9 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), messages.StatusTaskDecision("日志格式选哪个？ => JSONL - 便于排查")) {
 		t.Fatalf("missing decision in %q", out.String())
+	}
+	if !strings.Contains(out.String(), messages.StatusTaskProgress("1. 保存 runtime checkpoint")) {
+		t.Fatalf("missing progress in %q", out.String())
 	}
 	if !strings.Contains(out.String(), messages.StatusTaskNextStep("2/3 持久化运行中状态")) {
 		t.Fatalf("missing next step in %q", out.String())

@@ -269,6 +269,7 @@
 - `/status` 会额外读取当前工作区的 Git 快照，展示分支和 dirty summary
 - `/status` 会读取 session 的 `task_brief`，展示当前任务目标和下一步
 - `/status` 会展示最近约束与最近决策，帮助用户确认关键上下文没有丢
+- `/status` 会展示最近进展，帮助用户在长任务中快速确认最近完成了什么
 - `/status` 会优先展示 `task_brief` 中最近的阻塞风险，帮助用户判断是继续、重试还是改约束
 - 新一轮开始前会先清掉旧的 blocker 风险，避免状态页在重试时继续显示上一次失败原因
 - runtime state 会额外保存 recovery preference，用于在重启后仍明确推荐 `/continue` 或 `/retry`
