@@ -18,6 +18,7 @@ const (
 type TaskBrief struct {
 	Objective   string   `json:"objective,omitempty"`
 	Constraints []string `json:"constraints,omitempty"`
+	Decisions   []string `json:"decisions,omitempty"`
 	Progress    []string `json:"progress,omitempty"`
 	Risks       []string `json:"risks,omitempty"`
 	NextStep    string   `json:"next_step,omitempty"`
@@ -32,6 +33,7 @@ func (b *TaskBrief) prime(prompt string, hasPendingPlan bool, intent planIntent)
 	if !hasPendingPlan {
 		b.Objective = prompt
 		b.Constraints = nil
+		b.Decisions = nil
 		b.Progress = nil
 		b.Risks = nil
 		b.NextStep = ""
@@ -114,6 +116,12 @@ func (b *TaskBrief) render() string {
 			lines = append(lines, "- "+item)
 		}
 	}
+	if len(b.Decisions) > 0 {
+		lines = append(lines, "Decisions:")
+		for _, item := range b.Decisions {
+			lines = append(lines, "- "+item)
+		}
+	}
 	if len(b.Progress) > 0 {
 		lines = append(lines, "Progress:")
 		for _, item := range b.Progress {
@@ -148,6 +156,7 @@ func cloneTaskBrief(brief *TaskBrief) *TaskBrief {
 	return &TaskBrief{
 		Objective:   brief.Objective,
 		Constraints: append([]string(nil), brief.Constraints...),
+		Decisions:   append([]string(nil), brief.Decisions...),
 		Progress:    append([]string(nil), brief.Progress...),
 		Risks:       append([]string(nil), brief.Risks...),
 		NextStep:    brief.NextStep,
@@ -204,14 +213,23 @@ func clipTaskBriefText(text string) string {
 	return string(runes[:maxTaskBriefEntryRunes]) + "..."
 }
 
-func appendTaskBriefConstraintFromTool(brief **TaskBrief, call llm.ToolCall, output string) {
-	constraint := taskBriefConstraintFromTool(call, output)
-	if constraint == "" {
-		return
+func appendTaskBriefMemoryFromTool(brief **TaskBrief, call llm.ToolCall, output string) {
+	switch call.Name {
+	case "ask_user_input":
+		constraint := taskBriefConstraintFromTool(call, output)
+		if constraint == "" {
+			return
+		}
+		current := ensureTaskBrief(brief)
+		current.Constraints = appendTaskBriefItem(current.Constraints, constraint)
+	case "ask_user_choice":
+		decision := taskBriefDecisionFromTool(call, output)
+		if decision == "" {
+			return
+		}
+		current := ensureTaskBrief(brief)
+		current.Decisions = appendTaskBriefItem(current.Decisions, decision)
 	}
-
-	current := ensureTaskBrief(brief)
-	current.Constraints = appendTaskBriefItem(current.Constraints, constraint)
 }
 
 func taskBriefConstraintFromTool(call llm.ToolCall, output string) string {
@@ -227,29 +245,36 @@ func taskBriefConstraintFromTool(call llm.ToolCall, output string) string {
 			return ""
 		}
 		return formatToolConstraint(args.Prompt, result.Answer)
-	case "ask_user_choice":
-		var args struct {
-			Prompt string `json:"prompt"`
-		}
-		var result struct {
-			SelectedLabel       string `json:"selected_label"`
-			SelectedDescription string `json:"selected_description"`
-			SelectedID          string `json:"selected_id"`
-		}
-		if json.Unmarshal(call.Arguments, &args) != nil || json.Unmarshal([]byte(output), &result) != nil {
-			return ""
-		}
-		answer := result.SelectedLabel
-		if strings.TrimSpace(answer) == "" {
-			answer = result.SelectedID
-		}
-		if detail := normalizeTaskBriefText(result.SelectedDescription); detail != "" {
-			answer = strings.TrimSpace(answer + " - " + detail)
-		}
-		return formatToolConstraint(args.Prompt, answer)
 	default:
 		return ""
 	}
+}
+
+func taskBriefDecisionFromTool(call llm.ToolCall, output string) string {
+	if call.Name != "ask_user_choice" {
+		return ""
+	}
+
+	var args struct {
+		Prompt string `json:"prompt"`
+	}
+	var result struct {
+		SelectedLabel       string `json:"selected_label"`
+		SelectedDescription string `json:"selected_description"`
+		SelectedID          string `json:"selected_id"`
+	}
+	if json.Unmarshal(call.Arguments, &args) != nil || json.Unmarshal([]byte(output), &result) != nil {
+		return ""
+	}
+
+	answer := result.SelectedLabel
+	if strings.TrimSpace(answer) == "" {
+		answer = result.SelectedID
+	}
+	if detail := normalizeTaskBriefText(result.SelectedDescription); detail != "" {
+		answer = strings.TrimSpace(answer + " - " + detail)
+	}
+	return formatToolConstraint(args.Prompt, answer)
 }
 
 func formatToolConstraint(prompt string, answer string) string {

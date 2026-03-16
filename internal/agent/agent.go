@@ -657,7 +657,7 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 		return "ERROR: " + err.Error()
 	}
 
-	appendTaskBriefConstraintFromTool(&s.taskBrief, call, out)
+	appendTaskBriefMemoryFromTool(&s.taskBrief, call, out)
 	s.recordEvent(Event{
 		Type:       "tool_result",
 		Turn:       s.turn,

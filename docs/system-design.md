@@ -234,6 +234,7 @@
 - 把更早历史汇总成 `conversation_summary`
 - 额外维护结构化 `task_brief`，稳定记录目标、约束、进展、风险和下一步
 - 用户通过 `ask_user_input` / `ask_user_choice` 返回的关键约束会自动写入 `task_brief`
+- `ask_user_choice` 返回的已确认方案会进入 `task_brief.decisions`，供长任务后续轮次稳定复用
 - 可落盘到 session 文件并恢复
 - 交互层额外保存 recoverable prompt、排队输入和 recoverable plan，减少长任务异常退出后的损失
 
@@ -266,6 +267,7 @@
 - `/status` 直接读取 session 已累计 usage，给出当前会话级 token 可见性
 - `/status` 会额外读取当前工作区的 Git 快照，展示分支和 dirty summary
 - `/status` 会读取 session 的 `task_brief`，展示当前任务目标和下一步
+- `/status` 会显示最近一次关键决策，帮助用户确认系统当前仍沿着已拍板方案推进
 - `/status` 会优先展示 `task_brief` 中最近的阻塞风险，帮助用户判断是继续、重试还是改约束
 - runtime state 会额外保存 recovery preference，用于在重启后仍明确推荐 `/continue` 或 `/retry`
 - TaskTracker 会保留当前阶段投影，让 `/status` 明确显示是在等模型、跑工具还是整理回答

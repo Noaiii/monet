@@ -20,6 +20,7 @@ func TestSaveRoundTrip(t *testing.T) {
 			TaskBrief: &agent.TaskBrief{
 				Objective:   "修复恢复流程",
 				Constraints: []string{"保持交互简单"},
+				Decisions:   []string{"日志格式选哪个？ => JSONL"},
 				Progress:    []string{"1. 保存运行中 checkpoint"},
 				NextStep:    "2/2 恢复当前任务",
 			},
@@ -67,6 +68,9 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 	if got.Session.TaskBrief == nil || got.Session.TaskBrief.Objective != "修复恢复流程" {
 		t.Fatalf("unexpected task brief: %+v", got.Session.TaskBrief)
+	}
+	if len(got.Session.TaskBrief.Decisions) != 1 || got.Session.TaskBrief.Decisions[0] != "日志格式选哪个？ => JSONL" {
+		t.Fatalf("unexpected task brief decisions: %+v", got.Session.TaskBrief)
 	}
 	if got.Session.PendingPlan == nil || len(got.Session.PendingPlan.Steps) != 2 {
 		t.Fatalf("unexpected pending plan: %+v", got.Session.PendingPlan)
