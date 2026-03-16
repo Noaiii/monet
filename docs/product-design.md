@@ -299,6 +299,7 @@
 - 支持通过 `-show-config` 查看当前生效配置与启动问题
 - 支持通过 `api_key_env` 为不同 profile 绑定不同的 API key 环境变量
 - 在缺失 API key 时，会优先提示当前 profile 绑定的环境变量名称
+- 常见启动配置错误会直接提示使用 `-show-config` 继续排查
 
 这让“常用 provider/profile 切换”基本可用，但仍有后续补强空间：
 

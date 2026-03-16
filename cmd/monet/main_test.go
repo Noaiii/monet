@@ -200,6 +200,23 @@ func TestMaybePrintConfigReportOutputsValidJSON(t *testing.T) {
 	}
 }
 
+func TestMaybeAddConfigInspectionHint(t *testing.T) {
+	err := maybeAddConfigInspectionHint(errors.New("API key is not set; set OPENAI_API_KEY or pass -api-key"))
+	if err == nil {
+		t.Fatal("expected wrapped error")
+	}
+	if !strings.Contains(err.Error(), "monet -show-config") {
+		t.Fatalf("expected show-config hint, got %q", err.Error())
+	}
+}
+
+func TestMaybeAddConfigInspectionHintLeavesUnrelatedErrorsUntouched(t *testing.T) {
+	err := errors.New("network timeout")
+	if got := maybeAddConfigInspectionHint(err); got != err {
+		t.Fatalf("expected unrelated error to pass through, got %q", got.Error())
+	}
+}
+
 func TestRunInteractiveClearAndExit(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {

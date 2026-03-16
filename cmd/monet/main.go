@@ -101,7 +101,7 @@ func run() error {
 		return err
 	}
 	if err := validateRuntimeSettings(settings); err != nil {
-		return err
+		return maybeAddConfigInspectionHint(err)
 	}
 	invocation, err := resolveInvocation(*prompt, flag.Args(), os.Stdin, isTerminal(os.Stdin))
 	if err != nil {
@@ -117,11 +117,11 @@ func run() error {
 	stdoutIsTerminal := isTerminal(os.Stdout)
 	messages, err := i18n.New(settings.Language)
 	if err != nil {
-		return err
+		return maybeAddConfigInspectionHint(err)
 	}
 	theme, err := console.NewTheme(settings.ColorMode, settings.Theme, stdoutIsTerminal)
 	if err != nil {
-		return err
+		return maybeAddConfigInspectionHint(err)
 	}
 
 	var logger *tasklog.Logger
@@ -188,7 +188,7 @@ func run() error {
 
 	switch invocation.Mode {
 	case modeInteractive:
-		return runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, initialRuntime, sessionPath, messages, theme, reporter, tracker, sharedInput, stdinIsTerminal, os.Stdout, os.Stderr)
+		return maybeAddConfigInspectionHint(runInteractive(ctx, runner, skillStore, loadedSkills, initialSession, initialRuntime, sessionPath, messages, theme, reporter, tracker, sharedInput, stdinIsTerminal, os.Stdout, os.Stderr))
 	case modeOneShot:
 		session := initialSession
 		if session == nil {
@@ -197,7 +197,7 @@ func run() error {
 		applySkillsToSession(session, loadedSkills)
 		result, err := session.RunTurn(ctx, invocation.Prompt)
 		if err != nil {
-			return err
+			return maybeAddConfigInspectionHint(err)
 		}
 		if err := sessionstore.Save(sessionPath, sessionstore.StateFromSession(session, loadedSkills, sessionstore.RuntimeState{})); err != nil {
 			return err
@@ -568,6 +568,36 @@ func uniqueStrings(values []string) []string {
 		unique = append(unique, value)
 	}
 	return unique
+}
+
+func maybeAddConfigInspectionHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	if !looksLikeConfigInspectionCandidate(err.Error()) {
+		return err
+	}
+	return fmt.Errorf("%w; run monet -show-config to inspect resolved config", err)
+}
+
+func looksLikeConfigInspectionCandidate(message string) bool {
+	message = strings.TrimSpace(strings.ToLower(message))
+	for _, fragment := range []string{
+		"api key is not set",
+		"base url is empty",
+		"model is empty",
+		"unsupported language",
+		"unsupported color mode",
+		"unsupported theme",
+		"request timeout must be greater than zero",
+		"max history messages must be greater than zero",
+		"max steps must be greater than zero",
+	} {
+		if strings.Contains(message, fragment) {
+			return true
+		}
+	}
+	return false
 }
 
 func loadNamedSkills(store *skills.Store, names []string) ([]skills.Skill, error) {
