@@ -140,6 +140,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				}
 				state.setRecoverablePrompt(nextTask)
 				state.clearRecoveryPreference()
+				state.session.ClearTaskRisks()
 				state.session.PrimeTaskBrief(nextTask)
 				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 					return err
@@ -236,6 +237,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 					fmt.Fprintln(opts.Out)
 					state.setRecoverablePrompt(followUp)
 					state.clearRecoveryPreference()
+					state.session.ClearTaskRisks()
 					state.session.PrimeTaskBrief(followUp)
 					if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 						return err
@@ -369,6 +371,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 		}
 		state.setRecoverablePrompt(prompt)
 		state.clearRecoveryPreference()
+		state.session.ClearTaskRisks()
 		state.session.PrimeTaskBrief(prompt)
 		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 			return err

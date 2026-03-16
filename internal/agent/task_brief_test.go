@@ -132,3 +132,26 @@ func TestTaskBriefCapturesClarificationsAndChoices(t *testing.T) {
 		t.Fatalf("unexpected choice decision: %+v", brief.Decisions)
 	}
 }
+
+func TestClearTaskRisksKeepsOtherTaskBriefState(t *testing.T) {
+	session := New(Config{}).NewSession()
+	session.SetTaskBrief(&TaskBrief{
+		Objective:   "实现长任务恢复",
+		Constraints: []string{"保持交互简单"},
+		Decisions:   []string{"日志格式选哪个？ => JSONL"},
+		Risks:       []string{"provider timeout"},
+		NextStep:    "2/2 恢复任务",
+	})
+
+	session.ClearTaskRisks()
+	brief := session.TaskBrief()
+	if brief == nil {
+		t.Fatal("expected task brief")
+	}
+	if len(brief.Risks) != 0 {
+		t.Fatalf("expected risks to be cleared, got %+v", brief.Risks)
+	}
+	if brief.Objective != "实现长任务恢复" || len(brief.Constraints) != 1 || len(brief.Decisions) != 1 {
+		t.Fatalf("expected other task brief fields to stay intact, got %+v", brief)
+	}
+}

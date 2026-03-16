@@ -354,6 +354,16 @@ func (s *Session) RecordTaskDecision(note string) {
 	ensureTaskBrief(&s.taskBrief).recordDecision(note)
 }
 
+// ClearTaskRisks removes stale blocker information before a resumed or retried
+// attempt starts so /status reflects the current attempt instead of the last
+// failure.
+func (s *Session) ClearTaskRisks() {
+	if s == nil || s.taskBrief == nil {
+		return
+	}
+	s.taskBrief.clearRisks()
+}
+
 func (s *Session) ClearPendingPlan() {
 	if s == nil {
 		return
