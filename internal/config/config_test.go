@@ -68,7 +68,7 @@ func TestResolvePrefersWorkspaceConfigOverGlobalConfig(t *testing.T) {
 	writeConfigFile(t, filepath.Join(home, ".config", "monet", "config.json"), `{"model":"global-model","theme":"ocean"}`)
 	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{"model":"workspace-model"}`)
 
-	settings, paths, err := Resolve(workspace, "")
+	settings, paths, err := Resolve(workspace, "", "")
 	if err != nil {
 		t.Fatalf("resolve config: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestResolveExplicitConfigPathOverridesDiscovery(t *testing.T) {
 	explicitPath := filepath.Join(t.TempDir(), "monet.json")
 	writeConfigFile(t, explicitPath, `{"model":"explicit-model","max_steps":16}`)
 
-	settings, paths, err := Resolve(workspace, explicitPath)
+	settings, paths, err := Resolve(workspace, explicitPath, "")
 	if err != nil {
 		t.Fatalf("resolve explicit config: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestResolveEnvOverridesConfigFile(t *testing.T) {
 	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{"model":"workspace-model","request_timeout_sec":480}`)
 	t.Setenv("OPENAI_MODEL", "env-model")
 
-	settings, _, err := Resolve(workspace, "")
+	settings, _, err := Resolve(workspace, "", "")
 	if err != nil {
 		t.Fatalf("resolve config: %v", err)
 	}
@@ -131,8 +131,154 @@ func TestLoadFileRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+func TestResolveUsesDefaultProfile(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"default_profile":"ark",
+		"profiles":{
+			"ark":{"base_url":"https://example.com/ark","model":"ark-code","theme":"ocean"}
+		}
+	}`)
+
+	settings, _, err := Resolve(workspace, "", "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.BaseURL != "https://example.com/ark" {
+		t.Fatalf("expected profile base url, got %q", settings.BaseURL)
+	}
+	if settings.Model != "ark-code" {
+		t.Fatalf("expected profile model, got %q", settings.Model)
+	}
+	if settings.Theme != "ocean" {
+		t.Fatalf("expected profile theme, got %q", settings.Theme)
+	}
+}
+
+func TestResolveEnvProfileOverridesDefaultProfile(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"default_profile":"ark",
+		"profiles":{
+			"ark":{"model":"ark-code"},
+			"fast":{"model":"fast-code"}
+		}
+	}`)
+	t.Setenv("MONET_PROFILE", "fast")
+
+	settings, _, err := Resolve(workspace, "", "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.Model != "fast-code" {
+		t.Fatalf("expected env-selected profile model, got %q", settings.Model)
+	}
+}
+
+func TestResolveExplicitProfileOverridesEnvProfile(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"profiles":{
+			"ark":{"model":"ark-code"},
+			"fast":{"model":"fast-code"}
+		}
+	}`)
+	t.Setenv("MONET_PROFILE", "fast")
+
+	settings, _, err := Resolve(workspace, "", "ark")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.Model != "ark-code" {
+		t.Fatalf("expected explicit profile model, got %q", settings.Model)
+	}
+}
+
+func TestResolveMergesProfileDefinitionsAcrossConfigFiles(t *testing.T) {
+	workspace := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeConfigFile(t, filepath.Join(home, ".config", "monet", "config.json"), `{
+		"default_profile":"ark",
+		"profiles":{
+			"ark":{"base_url":"https://example.com/ark","theme":"sunset"}
+		}
+	}`)
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"profiles":{
+			"ark":{"model":"ark-code"}
+		}
+	}`)
+
+	settings, _, err := Resolve(workspace, "", "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.BaseURL != "https://example.com/ark" {
+		t.Fatalf("expected merged profile base url, got %q", settings.BaseURL)
+	}
+	if settings.Model != "ark-code" {
+		t.Fatalf("expected merged profile model, got %q", settings.Model)
+	}
+	if settings.Theme != "sunset" {
+		t.Fatalf("expected merged profile theme, got %q", settings.Theme)
+	}
+}
+
+func TestResolveUsesConfiguredAPIKeyEnv(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"default_profile":"ark",
+		"profiles":{
+			"ark":{"api_key_env":"ARK_CODE_API_KEY"}
+		}
+	}`)
+	t.Setenv("ARK_CODE_API_KEY", "profile-key")
+
+	settings, _, err := Resolve(workspace, "", "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.APIKeyEnv != "ARK_CODE_API_KEY" {
+		t.Fatalf("expected api key env marker, got %q", settings.APIKeyEnv)
+	}
+	if settings.APIKey != "profile-key" {
+		t.Fatalf("expected configured api key, got %q", settings.APIKey)
+	}
+}
+
+func TestResolveOpenAIAPIKeyOverridesConfiguredAPIKeyEnv(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"default_profile":"ark",
+		"profiles":{
+			"ark":{"api_key_env":"ARK_CODE_API_KEY"}
+		}
+	}`)
+	t.Setenv("ARK_CODE_API_KEY", "profile-key")
+	t.Setenv("OPENAI_API_KEY", "openai-key")
+
+	settings, _, err := Resolve(workspace, "", "")
+	if err != nil {
+		t.Fatalf("resolve config: %v", err)
+	}
+	if settings.APIKey != "openai-key" {
+		t.Fatalf("expected OPENAI_API_KEY to override configured env, got %q", settings.APIKey)
+	}
+}
+
+func TestResolveRejectsMissingSelectedProfile(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{"profiles":{"ark":{"model":"ark-code"}}}`)
+
+	if _, _, err := Resolve(workspace, "", "missing"); err == nil {
+		t.Fatal("expected missing profile error")
+	}
+}
+
 func TestResolveRejectsMissingExplicitConfig(t *testing.T) {
-	if _, _, err := Resolve(t.TempDir(), filepath.Join(t.TempDir(), "missing.json")); err == nil {
+	if _, _, err := Resolve(t.TempDir(), filepath.Join(t.TempDir(), "missing.json"), ""); err == nil {
 		t.Fatal("expected missing config error")
 	}
 }

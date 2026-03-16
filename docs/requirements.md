@@ -242,7 +242,7 @@ echo "帮我总结这个仓库" | ./monet ...
 
 - Git / PR 工作流
 - 更细粒度的失败摘要与恢复建议
-- provider / profile 配置体验
+- provider / profile 启动错误诊断
 
 ### 6.3 后续阶段能力
 
@@ -479,13 +479,18 @@ echo "帮我总结这个仓库" | ./monet ...
 
 - 全局配置文件与工作区配置文件
 - 显式 `-config` 指定配置文件路径
-- 配置优先级清晰且稳定：默认值 < 配置文件 < 环境变量 < 命令行参数
+- 支持 `default_profile` 与 `profiles`，用于沉淀常用 provider / model 组合
+- 支持通过 `MONET_PROFILE` 或 `-profile` 选择激活 profile
+- 支持 `api_key_env`，允许 profile 指定默认读取哪个环境变量作为 API key
+- 配置优先级清晰且稳定：默认值 < 配置文件基础层 < 激活 profile < 环境变量 < 命令行参数
 - 配置解析对未知字段和非法数值给出明确错误
 
 验收标准：
 
 - 用户可在不重复输入长参数的情况下稳定启动 `monet`
 - 工作区配置可以覆盖全局配置
+- 默认 profile、环境变量 profile 和显式 `-profile` 的选择语义稳定且可预期
+- 当配置了 `api_key_env` 时，用户无需每次手动输入 `-api-key`
 - 显式 flag 仍然拥有最高优先级
 
 当前实现范围：
@@ -493,7 +498,9 @@ echo "帮我总结这个仓库" | ./monet ...
 - 自动发现 `~/.config/monet/config.json` 与 `<root>/.monet.json`
 - 支持 `-config` 显式路径
 - 已支持模型、语言、主题、日志、会话、shell 能力等常用选项的 JSON 配置
-- `OPENAI_API_KEY` 仍默认通过环境变量或 flag 提供
+- 已支持 `default_profile`、`profiles`、`MONET_PROFILE` 与 `-profile`
+- 已支持通过 `api_key_env` 为不同 profile 选择不同的 API key 环境变量
+- `OPENAI_API_KEY` 与 `-api-key` 仍保持更高优先级，覆盖 profile 提供的 API key 默认来源
 
 ## 8. 非功能需求
 

@@ -65,7 +65,7 @@
 ### 4.1 启动阶段
 
 1. CLI 解析 flags 和环境变量。
-2. 解析工作区根目录，并按顺序合并默认值、配置文件、环境变量和 flags。
+2. 解析工作区根目录，并按顺序合并默认值、配置文件基础层、激活 profile、环境变量和 flags。
 3. 解析 skills 目录、会话文件、日志文件。
 4. 根据 `-prompt`、位置参数和 stdin 状态决定运行模式。
 5. 选择语言、颜色模式和主题。
@@ -104,6 +104,7 @@
 
 - 解析启动参数
 - 解析配置优先级
+- 解析命名 profile 与默认 provider 预设
 - 构建运行模式
 - 组装依赖
 - 驱动交互循环
@@ -117,10 +118,18 @@
 配置优先级：
 
 - 默认值
-- 全局配置文件 `~/.config/monet/config.json`
-- 工作区配置文件 `<root>/.monet.json`
+- 全局配置文件 `~/.config/monet/config.json` 基础层
+- 工作区配置文件 `<root>/.monet.json` 基础层
+- 激活 profile
+  激活顺序：`default_profile` < `MONET_PROFILE` < `-profile`
 - 环境变量
 - 命令行 flags
+
+配置补充：
+
+- profile 只激活一个，避免多个 provider 预设叠加导致含义漂移
+- `api_key_env` 可由基础层或 profile 提供，用于指定默认读取哪个环境变量作为 API key
+- `OPENAI_API_KEY` 与 `-api-key` 仍保留更高优先级，避免破坏已有使用习惯
 
 ### 5.2 Agent Runtime
 

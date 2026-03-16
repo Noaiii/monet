@@ -21,6 +21,7 @@ type Env struct {
 
 type Settings struct {
 	APIKey             string
+	APIKeyEnv          string
 	BaseURL            string
 	Model              string
 	Language           string
@@ -38,6 +39,7 @@ type Settings struct {
 
 type Partial struct {
 	APIKey             *string `json:"-"`
+	APIKeyEnv          *string `json:"api_key_env,omitempty"`
 	BaseURL            *string `json:"base_url,omitempty"`
 	Model              *string `json:"model,omitempty"`
 	Language           *string `json:"language,omitempty"`
@@ -51,6 +53,14 @@ type Partial struct {
 	MaxSteps           *int    `json:"max_steps,omitempty"`
 	AllowShell         *bool   `json:"allow_shell,omitempty"`
 	AutoApprove        *bool   `json:"auto_approve,omitempty"`
+}
+
+// File captures one JSON config file. Top-level fields define shared defaults,
+// while profiles provide named overrides for common startup presets.
+type File struct {
+	Partial
+	DefaultProfile *string            `json:"default_profile,omitempty"`
+	Profiles       map[string]Partial `json:"profiles,omitempty"`
 }
 
 func Load() Env {
@@ -82,9 +92,10 @@ func Defaults() Settings {
 }
 
 // Resolve applies Monet's runtime config precedence:
-// defaults < config files < environment variables.
-// Command-line flags are layered on top later in cmd/monet after flag parsing.
-func Resolve(workspaceRoot, explicitPath string) (Settings, []string, error) {
+// defaults < config file base settings < selected profile < environment
+// variables. Command-line flags are layered on top later in cmd/monet after
+// flag parsing.
+func Resolve(workspaceRoot, explicitPath, explicitProfile string) (Settings, []string, error) {
 	settings := Defaults()
 	paths, err := discoverConfigPaths(workspaceRoot, explicitPath)
 	if err != nil {
@@ -92,39 +103,53 @@ func Resolve(workspaceRoot, explicitPath string) (Settings, []string, error) {
 	}
 
 	loaded := make([]string, 0, len(paths))
+	var defaultProfile *string
+	profiles := make(map[string]Partial)
 	for _, path := range paths {
-		partial, err := LoadFile(path)
+		file, err := LoadFile(path)
 		if err != nil {
 			return Settings{}, loaded, fmt.Errorf("load config file %s: %w", path, err)
 		}
-		settings = Merge(settings, partial)
+		settings = Merge(settings, file.Partial)
+		if file.DefaultProfile != nil {
+			defaultProfile = file.DefaultProfile
+		}
+		mergeNamedProfiles(profiles, file.Profiles)
 		loaded = append(loaded, path)
 	}
 
+	if name, source := resolveProfileName(defaultProfile, explicitProfile); name != "" {
+		profile, ok := profiles[name]
+		if !ok {
+			return Settings{}, loaded, fmt.Errorf("selected profile %q from %s was not found", name, source)
+		}
+		settings = Merge(settings, profile)
+	}
+	settings = applyConfiguredAPIKey(settings)
 	settings = Merge(settings, LoadEnvOverrides())
 	return settings, loaded, nil
 }
 
-func LoadFile(path string) (Partial, error) {
+func LoadFile(path string) (File, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return Partial{}, err
+		return File{}, err
 	}
 	defer file.Close()
 
-	var partial Partial
+	var cfg File
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&partial); err != nil {
-		return Partial{}, err
+	if err := decoder.Decode(&cfg); err != nil {
+		return File{}, err
 	}
 	if decoder.More() {
-		return Partial{}, fmt.Errorf("config file must contain exactly one JSON object")
+		return File{}, fmt.Errorf("config file must contain exactly one JSON object")
 	}
-	if err := validatePartial(partial); err != nil {
-		return Partial{}, err
+	if err := validateFile(cfg); err != nil {
+		return File{}, err
 	}
-	return partial, nil
+	return cfg, nil
 }
 
 func LoadEnvOverrides() Partial {
@@ -144,50 +169,19 @@ func LoadEnvOverrides() Partial {
 func Merge(base Settings, overrides ...Partial) Settings {
 	settings := base
 	for _, override := range overrides {
-		if override.APIKey != nil {
-			settings.APIKey = *override.APIKey
-		}
-		if override.BaseURL != nil {
-			settings.BaseURL = *override.BaseURL
-		}
-		if override.Model != nil {
-			settings.Model = *override.Model
-		}
-		if override.Language != nil {
-			settings.Language = *override.Language
-		}
-		if override.ColorMode != nil {
-			settings.ColorMode = *override.ColorMode
-		}
-		if override.Theme != nil {
-			settings.Theme = *override.Theme
-		}
-		if override.SkillsDir != nil {
-			settings.SkillsDir = *override.SkillsDir
-		}
-		if override.SessionFile != nil {
-			settings.SessionFile = *override.SessionFile
-		}
-		if override.LogFile != nil {
-			settings.LogFile = *override.LogFile
-		}
-		if override.RequestTimeoutSec != nil {
-			settings.RequestTimeoutSec = *override.RequestTimeoutSec
-		}
-		if override.MaxHistoryMessages != nil {
-			settings.MaxHistoryMessages = *override.MaxHistoryMessages
-		}
-		if override.MaxSteps != nil {
-			settings.MaxSteps = *override.MaxSteps
-		}
-		if override.AllowShell != nil {
-			settings.AllowShell = *override.AllowShell
-		}
-		if override.AutoApprove != nil {
-			settings.AutoApprove = *override.AutoApprove
-		}
+		applyPartialToSettings(&settings, override)
 	}
 	return settings
+}
+
+// MergePartials keeps track of explicit fields when the same named profile is
+// extended by multiple config files.
+func MergePartials(base Partial, overrides ...Partial) Partial {
+	merged := base
+	for _, override := range overrides {
+		applyPartialToPartial(&merged, override)
+	}
+	return merged
 }
 
 func discoverConfigPaths(workspaceRoot, explicitPath string) ([]string, error) {
@@ -219,7 +213,28 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+func validateFile(cfg File) error {
+	if err := validatePartial(cfg.Partial); err != nil {
+		return err
+	}
+	if cfg.DefaultProfile != nil && strings.TrimSpace(*cfg.DefaultProfile) == "" {
+		return fmt.Errorf("default_profile must not be empty")
+	}
+	for name, profile := range cfg.Profiles {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("profile name must not be empty")
+		}
+		if err := validatePartial(profile); err != nil {
+			return fmt.Errorf("profile %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func validatePartial(partial Partial) error {
+	if partial.APIKeyEnv != nil && strings.TrimSpace(*partial.APIKeyEnv) == "" {
+		return fmt.Errorf("api_key_env must not be empty")
+	}
 	for name, value := range map[string]*int{
 		"request_timeout_sec":  partial.RequestTimeoutSec,
 		"max_history_messages": partial.MaxHistoryMessages,
@@ -273,4 +288,128 @@ func defaultLanguage() string {
 func localeLooksChinese(value string) bool {
 	value = strings.TrimSpace(strings.ToLower(value))
 	return strings.HasPrefix(value, "zh") || strings.Contains(value, "zh_")
+}
+
+func applyConfiguredAPIKey(settings Settings) Settings {
+	if strings.TrimSpace(settings.APIKeyEnv) == "" {
+		return settings
+	}
+	return Merge(settings, Partial{APIKey: envStringPtr(settings.APIKeyEnv)})
+}
+
+func resolveProfileName(defaultProfile *string, explicitProfile string) (string, string) {
+	if name := strings.TrimSpace(explicitProfile); name != "" {
+		return name, "flag -profile"
+	}
+	if name := strings.TrimSpace(os.Getenv("MONET_PROFILE")); name != "" {
+		return name, "environment variable MONET_PROFILE"
+	}
+	if defaultProfile != nil {
+		if name := strings.TrimSpace(*defaultProfile); name != "" {
+			return name, "config field default_profile"
+		}
+	}
+	return "", ""
+}
+
+func mergeNamedProfiles(dst, src map[string]Partial) {
+	for name, profile := range src {
+		dst[name] = MergePartials(dst[name], profile)
+	}
+}
+
+func applyPartialToSettings(settings *Settings, override Partial) {
+	if override.APIKey != nil {
+		settings.APIKey = *override.APIKey
+	}
+	if override.APIKeyEnv != nil {
+		settings.APIKeyEnv = *override.APIKeyEnv
+	}
+	if override.BaseURL != nil {
+		settings.BaseURL = *override.BaseURL
+	}
+	if override.Model != nil {
+		settings.Model = *override.Model
+	}
+	if override.Language != nil {
+		settings.Language = *override.Language
+	}
+	if override.ColorMode != nil {
+		settings.ColorMode = *override.ColorMode
+	}
+	if override.Theme != nil {
+		settings.Theme = *override.Theme
+	}
+	if override.SkillsDir != nil {
+		settings.SkillsDir = *override.SkillsDir
+	}
+	if override.SessionFile != nil {
+		settings.SessionFile = *override.SessionFile
+	}
+	if override.LogFile != nil {
+		settings.LogFile = *override.LogFile
+	}
+	if override.RequestTimeoutSec != nil {
+		settings.RequestTimeoutSec = *override.RequestTimeoutSec
+	}
+	if override.MaxHistoryMessages != nil {
+		settings.MaxHistoryMessages = *override.MaxHistoryMessages
+	}
+	if override.MaxSteps != nil {
+		settings.MaxSteps = *override.MaxSteps
+	}
+	if override.AllowShell != nil {
+		settings.AllowShell = *override.AllowShell
+	}
+	if override.AutoApprove != nil {
+		settings.AutoApprove = *override.AutoApprove
+	}
+}
+
+func applyPartialToPartial(partial *Partial, override Partial) {
+	if override.APIKey != nil {
+		partial.APIKey = override.APIKey
+	}
+	if override.APIKeyEnv != nil {
+		partial.APIKeyEnv = override.APIKeyEnv
+	}
+	if override.BaseURL != nil {
+		partial.BaseURL = override.BaseURL
+	}
+	if override.Model != nil {
+		partial.Model = override.Model
+	}
+	if override.Language != nil {
+		partial.Language = override.Language
+	}
+	if override.ColorMode != nil {
+		partial.ColorMode = override.ColorMode
+	}
+	if override.Theme != nil {
+		partial.Theme = override.Theme
+	}
+	if override.SkillsDir != nil {
+		partial.SkillsDir = override.SkillsDir
+	}
+	if override.SessionFile != nil {
+		partial.SessionFile = override.SessionFile
+	}
+	if override.LogFile != nil {
+		partial.LogFile = override.LogFile
+	}
+	if override.RequestTimeoutSec != nil {
+		partial.RequestTimeoutSec = override.RequestTimeoutSec
+	}
+	if override.MaxHistoryMessages != nil {
+		partial.MaxHistoryMessages = override.MaxHistoryMessages
+	}
+	if override.MaxSteps != nil {
+		partial.MaxSteps = override.MaxSteps
+	}
+	if override.AllowShell != nil {
+		partial.AllowShell = override.AllowShell
+	}
+	if override.AutoApprove != nil {
+		partial.AutoApprove = override.AutoApprove
+	}
 }

@@ -35,6 +35,7 @@ func run() error {
 	var (
 		root        = flag.String("root", ".", "workspace root")
 		configFile  = flag.String("config", "", "optional config file path; defaults to ~/.config/monet/config.json and <root>/.monet.json when present")
+		profileName = flag.String("profile", "", "named config profile; overrides default_profile and MONET_PROFILE")
 		skillsDir   = flag.String("skills-dir", "", "skills directory, relative to the workspace root unless absolute")
 		sessionFile = flag.String("session-file", "", "path to save session state for later resume; defaults to .monet/session.json when unset")
 		logFile     = flag.String("log-file", "", "optional JSONL task log file")
@@ -66,14 +67,18 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
 	}
+	visited := visitedFlags()
 	// Config files and env vars establish defaults for repeated local usage; the
 	// explicit flags visited below still win so one-off invocations stay
 	// predictable.
-	settings, _, err := config.Resolve(workspaceRoot, resolveOptionalPath(workspaceRoot, *configFile))
+	settings, _, err := config.Resolve(
+		workspaceRoot,
+		resolveOptionalPath(workspaceRoot, *configFile),
+		chooseStringFlag(visited, "profile", *profileName, ""),
+	)
 	if err != nil {
 		return err
 	}
-	visited := visitedFlags()
 	settings.APIKey = chooseStringFlag(visited, "api-key", *apiKey, settings.APIKey)
 	settings.BaseURL = chooseStringFlag(visited, "base-url", *baseURL, settings.BaseURL)
 	settings.Model = chooseStringFlag(visited, "model", *model, settings.Model)

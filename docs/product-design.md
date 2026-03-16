@@ -291,11 +291,17 @@
 
 ### 10.3 provider / profile 启动体验
 
-当前配置能力已经可用，但产品层的“常用 provider/profile 切换”还不够顺手。后续应补足：
+当前已经落地第一版 provider / profile 启动体验：
 
-- 更清晰的 profile 入口
-- 更少的重复参数输入
+- 支持在配置文件中声明 `default_profile` 与 `profiles`
+- 支持通过 `MONET_PROFILE` 或 `-profile` 切换常用 provider / model 组合
+- 支持通过 `api_key_env` 为不同 profile 绑定不同的 API key 环境变量
+
+这让“常用 provider/profile 切换”基本可用，但仍有后续补强空间：
+
 - 错误 provider 配置时更可理解的启动反馈
+- profile 不存在或缺少关键环境变量时更直接的修复建议
+- 示例配置与首次启动指引
 
 ### 10.4 Git / PR 工作流
 
