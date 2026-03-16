@@ -345,6 +345,15 @@ func (s *Session) SetTaskBrief(brief *TaskBrief) {
 	}
 }
 
+// RecordTaskDecision appends a durable user-confirmed decision to the current
+// long-task brief so later turns keep following the same chosen direction.
+func (s *Session) RecordTaskDecision(note string) {
+	if s == nil {
+		return
+	}
+	ensureTaskBrief(&s.taskBrief).recordDecision(note)
+}
+
 func (s *Session) ClearPendingPlan() {
 	if s == nil {
 		return

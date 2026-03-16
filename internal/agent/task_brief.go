@@ -101,6 +101,13 @@ func (b *TaskBrief) clearRisks() {
 	b.Risks = nil
 }
 
+func (b *TaskBrief) recordDecision(note string) {
+	if b == nil {
+		return
+	}
+	b.Decisions = appendTaskBriefItem(b.Decisions, note)
+}
+
 func (b *TaskBrief) render() string {
 	if b == nil {
 		return ""

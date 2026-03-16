@@ -540,6 +540,47 @@ func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	}
 }
 
+func TestHandlePlanCommandRecordsUserDecision(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &interactiveStubClient{},
+	})
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, sessionstore.RuntimeState{}, messages, nil)
+	state.session.SetPendingPlan(&agent.ExecutionPlan{
+		Raw: "1. [ ] 检查\n2. [ ] 修复\n3. [ ] 测试",
+		Steps: []agent.ExecutionPlanStep{
+			{Title: "检查", Status: "pending"},
+			{Title: "修复", Status: "pending"},
+			{Title: "测试", Status: "pending"},
+		},
+	})
+
+	var out bytes.Buffer
+	if _, err := state.handlePlanCommand([]string{"/plan", "skip"}, &out, Theme{}); err != nil {
+		t.Fatalf("skip plan step: %v", err)
+	}
+	if _, err := state.handlePlanCommand([]string{"/plan", "move", "2", "1"}, &out, Theme{}); err != nil {
+		t.Fatalf("move plan step: %v", err)
+	}
+
+	brief := state.session.TaskBrief()
+	if brief == nil || len(brief.Decisions) < 2 {
+		t.Fatalf("expected recorded decisions, got %+v", brief)
+	}
+	if brief.Decisions[len(brief.Decisions)-2] != messages.PlanSkipped("检查") {
+		t.Fatalf("unexpected skipped decision: %+v", brief.Decisions)
+	}
+	if brief.Decisions[len(brief.Decisions)-1] != messages.PlanMoved(2, 1) {
+		t.Fatalf("unexpected moved decision: %+v", brief.Decisions)
+	}
+}
+
 type interactiveStubClient struct {
 	delay          time.Duration
 	responses      []llm.Response

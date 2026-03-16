@@ -1016,6 +1016,7 @@ func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, the
 			return interactiveCommandResult{handled: true}, errors.New(s.messages.NoPendingPlan())
 		}
 		s.setRecoverablePlan(s.session.PendingPlan())
+		s.session.RecordTaskDecision(s.messages.PlanSkipped(step.Title))
 		fmt.Fprintln(out, theme.Info(s.messages.PlanSkipped(step.Title)))
 		printPlan(out, s.messages, theme, s.session.PendingPlan())
 		return interactiveCommandResult{handled: true}, nil
@@ -1035,6 +1036,7 @@ func (s *interactiveState) handlePlanCommand(fields []string, out io.Writer, the
 			return interactiveCommandResult{handled: true}, err
 		}
 		s.setRecoverablePlan(s.session.PendingPlan())
+		s.session.RecordTaskDecision(s.messages.PlanMoved(from, to))
 		fmt.Fprintln(out, theme.Info(s.messages.PlanMoved(from, to)))
 		printPlan(out, s.messages, theme, s.session.PendingPlan())
 		return interactiveCommandResult{handled: true}, nil
