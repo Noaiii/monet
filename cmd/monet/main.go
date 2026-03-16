@@ -122,6 +122,7 @@ func run() error {
 	}
 
 	client := openai.NewClient(settings.BaseURL, settings.APIKey, settings.Model, time.Duration(settings.RequestTimeoutSec)*time.Second)
+	client.SetAPIKeyEnv(settings.APIKeyEnv)
 	sharedInput := console.NewSharedLineInput(stdinReader, os.Stdin, stdinIsTerminal)
 	userPrompter := console.NewUserPrompter(sharedInput, os.Stdout, stdinIsTerminal, messages, theme)
 	agentTools := tools.Default(tools.Options{

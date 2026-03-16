@@ -18,11 +18,13 @@ import (
 type Client struct {
 	baseURL    string
 	apiKey     string
+	apiKeyEnv  string
 	model      string
 	httpClient *http.Client
 }
 
 const defaultRequestTimeout = 5 * time.Minute
+const defaultAPIKeyEnv = "OPENAI_API_KEY"
 
 func NewClient(baseURL, apiKey, model string, requestTimeout time.Duration) *Client {
 	if requestTimeout <= 0 {
@@ -30,13 +32,25 @@ func NewClient(baseURL, apiKey, model string, requestTimeout time.Duration) *Cli
 	}
 
 	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		apiKey:  strings.TrimSpace(apiKey),
-		model:   strings.TrimSpace(model),
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		apiKey:    strings.TrimSpace(apiKey),
+		apiKeyEnv: defaultAPIKeyEnv,
+		model:     strings.TrimSpace(model),
 		httpClient: &http.Client{
 			Timeout: requestTimeout,
 		},
 	}
+}
+
+// SetAPIKeyEnv lets the CLI surface a profile-specific env var in request-time
+// validation errors without forcing API key validation during startup.
+func (c *Client) SetAPIKeyEnv(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		c.apiKeyEnv = defaultAPIKeyEnv
+		return
+	}
+	c.apiKeyEnv = name
 }
 
 type chatRequest struct {
@@ -136,7 +150,7 @@ type toolCallAccumulator struct {
 
 func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, error) {
 	if c.apiKey == "" {
-		return llm.Response{}, fmt.Errorf("OPENAI_API_KEY is not set")
+		return llm.Response{}, c.missingAPIKeyError()
 	}
 	if c.baseURL == "" {
 		return llm.Response{}, fmt.Errorf("base URL is empty")
@@ -211,7 +225,7 @@ func (c *Client) Create(ctx context.Context, req llm.Request) (llm.Response, err
 
 func (c *Client) CreateStream(ctx context.Context, req llm.Request, onChunk func(llm.StreamChunk) error) (llm.Response, error) {
 	if c.apiKey == "" {
-		return llm.Response{}, fmt.Errorf("OPENAI_API_KEY is not set")
+		return llm.Response{}, c.missingAPIKeyError()
 	}
 	if c.baseURL == "" {
 		return llm.Response{}, fmt.Errorf("base URL is empty")
@@ -324,6 +338,13 @@ func (c *Client) doRequest(ctx context.Context, payload chatRequest) (*http.Resp
 		return nil, nil, fmt.Errorf("read response: %w", err)
 	}
 	return httpResp, respBody, nil
+}
+
+func (c *Client) missingAPIKeyError() error {
+	if strings.TrimSpace(c.apiKeyEnv) != "" && c.apiKeyEnv != defaultAPIKeyEnv {
+		return fmt.Errorf("API key is not set; set %s, set %s, or pass -api-key", c.apiKeyEnv, defaultAPIKeyEnv)
+	}
+	return fmt.Errorf("API key is not set; set %s or pass -api-key", defaultAPIKeyEnv)
 }
 
 func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error) (llm.Response, error) {

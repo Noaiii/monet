@@ -69,6 +69,41 @@ func TestCreateAllowsMissingUsage(t *testing.T) {
 	}
 }
 
+func TestCreateShowsHelpfulMissingAPIKeyHint(t *testing.T) {
+	client := NewClient("https://example.test/v1", "", "test-model", time.Second)
+
+	_, err := client.Create(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	})
+	if err == nil {
+		t.Fatal("expected missing api key error")
+	}
+	if !strings.Contains(err.Error(), "OPENAI_API_KEY") {
+		t.Fatalf("expected default env hint, got %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "-api-key") {
+		t.Fatalf("expected flag hint, got %q", err.Error())
+	}
+}
+
+func TestCreateShowsProfileAwareMissingAPIKeyHint(t *testing.T) {
+	client := NewClient("https://example.test/v1", "", "test-model", time.Second)
+	client.SetAPIKeyEnv("ARK_CODE_API_KEY")
+
+	_, err := client.Create(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	})
+	if err == nil {
+		t.Fatal("expected missing api key error")
+	}
+	if !strings.Contains(err.Error(), "ARK_CODE_API_KEY") {
+		t.Fatalf("expected custom env hint, got %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "OPENAI_API_KEY") {
+		t.Fatalf("expected fallback env hint, got %q", err.Error())
+	}
+}
+
 func TestCreateNormalizesToolArgumentsWithLiteralNewlines(t *testing.T) {
 	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
 	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {

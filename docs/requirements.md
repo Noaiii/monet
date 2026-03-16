@@ -500,6 +500,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 已支持模型、语言、主题、日志、会话、shell 能力等常用选项的 JSON 配置
 - 已支持 `default_profile`、`profiles`、`MONET_PROFILE` 与 `-profile`
 - 已支持通过 `api_key_env` 为不同 profile 选择不同的 API key 环境变量
+- 当 API key 缺失时，会优先提示当前 profile 绑定的环境变量名称
 - `OPENAI_API_KEY` 与 `-api-key` 仍保持更高优先级，覆盖 profile 提供的 API key 默认来源
 
 ## 8. 非功能需求
