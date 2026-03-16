@@ -608,15 +608,20 @@ func (s *Session) streamModelResponse(ctx context.Context, client llm.StreamingC
 }
 
 func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
+	tool, ok := s.agent.tools[call.Name]
+	args := call.Arguments
+	if len(args) == 0 {
+		args = json.RawMessage("{}")
+	}
+
 	s.recordEvent(Event{
 		Type:       "tool_call",
 		Turn:       s.turn,
 		ToolName:   call.Name,
 		ToolCallID: call.ID,
-		ToolArgs:   append(json.RawMessage(nil), call.Arguments...),
+		ToolArgs:   append(json.RawMessage(nil), args...),
 	})
 
-	tool, ok := s.agent.tools[call.Name]
 	if !ok {
 		s.recordEvent(Event{
 			Type:       "tool_result",
@@ -628,9 +633,19 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 		return "ERROR: unknown tool " + call.Name
 	}
 
-	args := call.Arguments
-	if len(args) == 0 {
-		args = json.RawMessage("{}")
+	if normalizer, ok := tool.(tools.ArgumentNormalizer); ok {
+		normalized, err := normalizer.NormalizeArgs(args)
+		if err != nil {
+			s.recordEvent(Event{
+				Type:       "tool_result",
+				Turn:       s.turn,
+				ToolName:   call.Name,
+				ToolCallID: call.ID,
+				Error:      err.Error(),
+			})
+			return "ERROR: " + err.Error()
+		}
+		args = normalized
 	}
 
 	if validator, ok := tool.(tools.ArgumentValidator); ok {
@@ -711,6 +726,8 @@ func (a *Agent) systemPrompt() string {
 		"You are Monet, a local coding agent operating inside workspace root %q.\n"+
 			"Use tools when necessary. Prefer inspecting files before editing them.\n"+
 			"Use apply_patch for code changes and keep each hunk small with enough context to be unique.\n"+
+			"For apply_patch, always send valid JSON arguments like {\"patch\":\"...\"}; never send raw patch text.\n"+
+			"For apply_patch Add File sections, prefix every file-content line with +, including blank lines.\n"+
 			"Only reference paths inside the workspace root. Keep edits minimal and focused.\n"+
 			"If a missing requirement or constraint blocks progress and the user should clarify in free text, use ask_user_input instead of guessing or failing.\n"+
 			"If the task has multiple high-impact options and the user should decide, use ask_user_choice instead of guessing.\n"+

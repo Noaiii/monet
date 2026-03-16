@@ -198,7 +198,7 @@
 
 - `run_command` 只有显式开启 shell 后才暴露
 - `git_commit` 会展示当前分支，并对 `main/master` 与 detached HEAD 给出提示
-- malformed `apply_patch` 会在本地先失败，而不是先让用户审批
+- malformed `apply_patch` 会优先在本地尝试修复常见问题，再决定是否失败或进入审批
 
 ## 9. 从“简单、可信赖”出发的本轮迭代结论
 

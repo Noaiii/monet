@@ -16,6 +16,12 @@ type ArgumentValidator interface {
 	ValidateArgs(args json.RawMessage) error
 }
 
+// ArgumentNormalizer lets a tool repair or canonicalize near-valid arguments
+// before approval, validation, and execution all consume the same payload.
+type ArgumentNormalizer interface {
+	NormalizeArgs(args json.RawMessage) (json.RawMessage, error)
+}
+
 type ChoiceOption struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`

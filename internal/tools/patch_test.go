@@ -172,3 +172,62 @@ func TestApplyPatchRejectsAmbiguousUpdate(t *testing.T) {
 		t.Fatal("expected ambiguous patch to fail")
 	}
 }
+
+func TestApplyPatchAcceptsUnprefixedAddFileLines(t *testing.T) {
+	root := t.TempDir()
+	tool := NewApplyPatchTool(root)
+
+	args, err := json.Marshal(map[string]any{
+		"patch": strings.Join([]string{
+			"*** Begin Patch",
+			"*** Add File: tank_battle.html",
+			"<!DOCTYPE html>",
+			"<html lang=\"zh-CN\">",
+			"<body></body>",
+			"</html>",
+			"*** End Patch",
+		}, "\n"),
+	})
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+
+	if _, err := tool.Call(context.Background(), args); err != nil {
+		t.Fatalf("apply patch: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(root, "tank_battle.html"))
+	if err != nil {
+		t.Fatalf("read file: %v", err)
+	}
+	if !strings.Contains(string(got), "<html lang=\"zh-CN\">") {
+		t.Fatalf("unexpected content: %q", string(got))
+	}
+}
+
+func TestApplyPatchRecoversMalformedJSONArgsWithTrailingAddFileContent(t *testing.T) {
+	root := t.TempDir()
+	tool := NewApplyPatchTool(root)
+
+	args := json.RawMessage(`{"patch":"*** Begin Patch
+*** Add File: tank_battle.html
+*** End Patch
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<body></body>
+</html>`)
+
+	if _, err := tool.Call(context.Background(), args); err != nil {
+		t.Fatalf("apply patch: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(root, "tank_battle.html"))
+	if err != nil {
+		t.Fatalf("read file: %v", err)
+	}
+	content := string(got)
+	if !strings.Contains(content, "<!DOCTYPE html>") || !strings.Contains(content, "<body></body>") {
+		t.Fatalf("unexpected recovered content: %q", content)
+	}
+}

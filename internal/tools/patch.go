@@ -44,13 +44,13 @@ func NewApplyPatchTool(root string) Tool {
 func (t *applyPatchTool) Definition() llm.ToolDef {
 	return llm.ToolDef{
 		Name:        "apply_patch",
-		Description: "Apply a text patch for creating, updating, moving, or deleting files.",
+		Description: "Apply a text patch for creating, updating, moving, or deleting files. Tool args must be valid JSON with a patch string. In Add File sections, every file-content line should start with +, including blank lines.",
 		JSONSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"patch": map[string]any{
 					"type":        "string",
-					"description": "Patch text in this format: *** Begin Patch, then one or more Add File / Update File / Delete File sections, then *** End Patch. Update hunks use @@ followed by lines prefixed with space, +, or -.",
+					"description": "Patch text in this format: *** Begin Patch, then one or more Add File / Update File / Delete File sections, then *** End Patch. Add File content lines must start with +. Update hunks use @@ followed by lines prefixed with space, +, or -.",
 				},
 			},
 			"required": []string{"patch"},
@@ -59,7 +59,12 @@ func (t *applyPatchTool) Definition() llm.ToolDef {
 }
 
 func (t *applyPatchTool) Call(_ context.Context, args json.RawMessage) (string, error) {
-	input, err := decodeApplyPatchArgs(args)
+	normalized, err := t.NormalizeArgs(args)
+	if err != nil {
+		return "", err
+	}
+
+	input, err := decodeApplyPatchArgs(normalized)
 	if err != nil {
 		return "", err
 	}
@@ -82,8 +87,29 @@ func (t *applyPatchTool) Call(_ context.Context, args json.RawMessage) (string, 
 }
 
 func (t *applyPatchTool) ValidateArgs(args json.RawMessage) error {
-	_, err := decodeApplyPatchArgs(args)
+	_, err := t.NormalizeArgs(args)
 	return err
+}
+
+func (t *applyPatchTool) NormalizeArgs(args json.RawMessage) (json.RawMessage, error) {
+	return normalizeApplyPatchArgs(args)
+}
+
+func normalizeApplyPatchArgs(args json.RawMessage) (json.RawMessage, error) {
+	input, err := decodeApplyPatchArgs(args)
+	if err != nil {
+		recovered, ok := recoverApplyPatchArgs(args)
+		if !ok {
+			return nil, err
+		}
+		input = recovered
+	}
+
+	normalized, marshalErr := json.Marshal(input)
+	if marshalErr != nil {
+		return nil, fmt.Errorf("normalize args: %w", marshalErr)
+	}
+	return json.RawMessage(normalized), nil
 }
 
 func decodeApplyPatchArgs(args json.RawMessage) (struct {
@@ -99,6 +125,84 @@ func decodeApplyPatchArgs(args json.RawMessage) (struct {
 		return input, fmt.Errorf("patch is required")
 	}
 	return input, nil
+}
+
+func recoverApplyPatchArgs(args json.RawMessage) (struct {
+	Patch string `json:"patch"`
+}, bool) {
+	var input struct {
+		Patch string `json:"patch"`
+	}
+	raw := strings.TrimSpace(string(args))
+	if raw == "" {
+		return input, false
+	}
+
+	if patch, ok := recoverPatchDocument(raw); ok {
+		input.Patch = patch
+		return input, true
+	}
+
+	var patch string
+	if err := json.Unmarshal(args, &patch); err == nil {
+		if recovered, ok := recoverPatchDocument(patch); ok {
+			input.Patch = recovered
+			return input, true
+		}
+	}
+	return input, false
+}
+
+func recoverPatchDocument(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+
+	begin := strings.Index(raw, "*** Begin Patch")
+	if begin < 0 {
+		return "", false
+	}
+	raw = raw[begin:]
+
+	const endMarker = "*** End Patch"
+	end := strings.LastIndex(raw, endMarker)
+	if end < 0 {
+		return "", false
+	}
+
+	patch := strings.TrimSpace(raw[:end+len(endMarker)])
+	trailing := strings.TrimSpace(raw[end+len(endMarker):])
+	if trailing != "" {
+		patch = appendTrailingAddFileContent(patch, trailing)
+	}
+	return patch, true
+}
+
+// Some providers occasionally return an Add File patch with the actual file
+// body emitted after *** End Patch. When the last action is an empty Add File,
+// fold that trailing content back into the file body so the patch stays usable.
+func appendTrailingAddFileContent(patch, trailing string) string {
+	lines := splitPatchLines(patch)
+	if len(lines) < 3 || strings.TrimSpace(trailing) == "" {
+		return patch
+	}
+	endIndex := len(lines) - 1
+	if lines[endIndex] != "*** End Patch" {
+		return patch
+	}
+	lastAction := lines[endIndex-1]
+	if !strings.HasPrefix(lastAction, "*** Add File: ") {
+		return patch
+	}
+
+	trailingLines := splitPatchLines(trailing)
+	withContent := append([]string(nil), lines[:endIndex]...)
+	for _, line := range trailingLines {
+		withContent = append(withContent, "+"+line)
+	}
+	withContent = append(withContent, lines[endIndex])
+	return strings.Join(withContent, "\n")
 }
 
 func (t *applyPatchTool) applyAction(action patchAction) (string, error) {
@@ -290,10 +394,11 @@ func parseAddFile(lines []string, start int) (patchAction, int, error) {
 	action := patchAction{Kind: "add", Path: path}
 	i := start + 1
 	for i < len(lines) && !isPatchHeader(lines[i]) {
-		if !strings.HasPrefix(lines[i], "+") {
-			return patchAction{}, 0, fmt.Errorf("add file %s contains a non-add line: %q", path, lines[i])
+		line := lines[i]
+		if strings.HasPrefix(line, "+") {
+			line = line[1:]
 		}
-		action.AddLines = append(action.AddLines, lines[i][1:])
+		action.AddLines = append(action.AddLines, line)
 		i++
 	}
 
