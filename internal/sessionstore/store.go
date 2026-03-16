@@ -24,6 +24,7 @@ type RuntimeState struct {
 	DeferredQueuedPrompt string               `json:"deferred_queued_prompt,omitempty"`
 	RecoverablePlan      *agent.ExecutionPlan `json:"recoverable_plan,omitempty"`
 	TaskBrief            *agent.TaskBrief     `json:"task_brief,omitempty"`
+	RecoveryPreference   string               `json:"recovery_preference,omitempty"`
 }
 
 func ResolvePath(workspaceRoot, configured string) string {

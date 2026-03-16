@@ -290,10 +290,10 @@ func TestPrintIdleStatusShowsRecoveryHint(t *testing.T) {
 
 	var out bytes.Buffer
 	printIdleStatus(&out, messages, Theme{}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
-		showRecoveryTip: true,
+		recoveryHint: messages.RecoveryHintRetry(),
 	})
 
-	if !strings.Contains(out.String(), messages.RecoveryHint()) {
+	if !strings.Contains(out.String(), messages.RecoveryHintRetry()) {
 		t.Fatalf("missing recovery hint in %q", out.String())
 	}
 }
@@ -388,7 +388,7 @@ func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
 		messages.TaskPauseRequested(),
 		messages.TaskPaused(),
 		messages.TaskQueuedInputPreserved(),
-		messages.RecoveryHint(),
+		messages.RecoveryHintContinue(),
 		messages.TaskContinuingQueuedInput(),
 		"恢复后第一轮完成",
 		"第二轮完成",
@@ -442,6 +442,52 @@ func TestPrintIdleStatusShowsTaskBriefRisk(t *testing.T) {
 	}
 }
 
+func TestInteractiveStateRecoveryHintPrefersRetryWithoutPlan(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &interactiveStubClient{},
+	})
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, sessionstore.RuntimeState{}, messages, nil)
+	state.setRecoverablePrompt("重新生成补丁")
+
+	if got := state.recoveryHintMessage(); got != messages.RecoveryHintRetry() {
+		t.Fatalf("unexpected retry hint: %q", got)
+	}
+}
+
+func TestInteractiveStateRecoveryHintPrefersContinueWithPlan(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	runner := agent.New(agent.Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   &interactiveStubClient{},
+	})
+	state := newInteractiveState(runner, skills.NewStore(t.TempDir()), nil, nil, sessionstore.RuntimeState{}, messages, nil)
+	state.setRecoverablePrompt("继续执行")
+	state.setRecoverablePlan(&agent.ExecutionPlan{
+		Raw: "1. [>] 修复\n2. [ ] 测试",
+		Steps: []agent.ExecutionPlanStep{
+			{Title: "修复", Status: "in_progress"},
+			{Title: "测试", Status: "pending"},
+		},
+	})
+	state.session.SetPendingPlan(state.recoverablePlan)
+
+	if got := state.recoveryHintMessage(); got != messages.RecoveryHintContinue() {
+		t.Fatalf("unexpected continue hint: %q", got)
+	}
+}
+
 func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
@@ -467,6 +513,7 @@ func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 			Objective:   "修复交互恢复问题",
 			Constraints: []string{"保持中英文输出一致"},
 		},
+		RecoveryPreference: "continue",
 	}, messages, nil)
 
 	if state.recoverablePrompt != "继续修复" {
@@ -483,6 +530,9 @@ func TestNewInteractiveStateRestoresRuntimeRecoveryState(t *testing.T) {
 	}
 	if len(state.session.TaskBrief().Constraints) != 1 || state.session.TaskBrief().Constraints[0] != "保持中英文输出一致" {
 		t.Fatalf("unexpected restored task brief constraints: %+v", state.session.TaskBrief())
+	}
+	if got := state.recoveryHintMessage(); got != messages.RecoveryHintContinue() {
+		t.Fatalf("unexpected restored recovery hint: %q", got)
 	}
 }
 

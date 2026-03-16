@@ -64,9 +64,17 @@ type interactiveCommandResult struct {
 }
 
 type statusDisplayHints struct {
-	queuedInput     string
-	showRecoveryTip bool
+	queuedInput  string
+	recoveryHint string
 }
+
+type recoveryPreference string
+
+const (
+	recoveryPreferenceNone     recoveryPreference = ""
+	recoveryPreferenceContinue recoveryPreference = "continue"
+	recoveryPreferenceRetry    recoveryPreference = "retry"
+)
 
 func (t *interactiveTask) requestStop(mode taskStopMode) {
 	if t == nil {
@@ -131,6 +139,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 					state.clearDeferredQueuedPrompt()
 				}
 				state.setRecoverablePrompt(nextTask)
+				state.clearRecoveryPreference()
 				state.session.PrimeTaskBrief(nextTask)
 				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 					return err
@@ -165,6 +174,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 				if errors.Is(result.err, context.Canceled) {
 					switch finishedTask.stopMode {
 					case taskStopPause:
+						state.setRecoveryPreference(recoveryPreferenceContinue)
 						if strings.TrimSpace(state.queuedStatusInput()) != "" {
 							fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskQueuedInputPreserved()))
 						}
@@ -174,14 +184,17 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 					case taskStopExit:
 						state.clearDeferredQueuedPrompt()
 					default:
+						state.setRecoveryPreference(recoveryPreferenceContinue)
 						fmt.Fprintln(opts.Out, opts.Theme.Warning(opts.Messages.TaskCancelled()))
 						printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
 						fmt.Fprintln(opts.Out)
 					}
 				} else if opts.Reporter == nil {
+					state.setRecoveryPreference(state.recommendedRecoveryPreference())
 					printInteractiveError(opts.ErrOut, opts.Messages, opts.Theme, result.err)
 					printRecoveryHint(opts.ErrOut, opts.Messages, opts.Theme, state)
 				} else {
+					state.setRecoveryPreference(state.recommendedRecoveryPreference())
 					printRecoveryHint(opts.Out, opts.Messages, opts.Theme, state)
 				}
 				if finishedTask.stopMode != taskStopPause && strings.TrimSpace(state.queuedStatusInput()) != "" {
@@ -195,6 +208,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 			} else {
 				state.clearRecoverablePrompt()
 				state.clearRecoverablePlan()
+				state.clearRecoveryPreference()
 				if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 					return err
 				}
@@ -221,6 +235,7 @@ func RunInteractive(ctx context.Context, opts InteractiveOptions) error {
 					fmt.Fprintln(opts.Out, opts.Theme.Info(opts.Messages.TaskContinuingQueuedInput()))
 					fmt.Fprintln(opts.Out)
 					state.setRecoverablePrompt(followUp)
+					state.clearRecoveryPreference()
 					state.session.PrimeTaskBrief(followUp)
 					if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 						return err
@@ -353,6 +368,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 			prompt = command.prompt
 		}
 		state.setRecoverablePrompt(prompt)
+		state.clearRecoveryPreference()
 		state.session.PrimeTaskBrief(prompt)
 		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 			return err
@@ -376,6 +392,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 				return nil
 			}
 			state.setRecoverablePrompt(prompt)
+			state.setRecoveryPreference(state.recommendedRecoveryPreference())
 			state.session.PrimeTaskBrief(prompt)
 			if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 				return err
@@ -388,6 +405,7 @@ func runInteractiveSync(ctx context.Context, opts InteractiveOptions) error {
 		}
 		state.clearRecoverablePrompt()
 		state.clearRecoverablePlan()
+		state.clearRecoveryPreference()
 		if err := saveInteractiveSession(opts.SessionFile, state); err != nil {
 			return err
 		}
@@ -493,7 +511,9 @@ func printRecoveryHint(out io.Writer, messages i18n.Messages, theme Theme, state
 	if state == nil || !state.canContinue() {
 		return
 	}
-	fmt.Fprintln(out, theme.Info(messages.RecoveryHint()))
+	if hint := strings.TrimSpace(state.recoveryHintMessage()); hint != "" {
+		fmt.Fprintln(out, theme.Info(hint))
+	}
 }
 
 func suspendReporterForInputEcho(reporter *EventReporter) {
@@ -619,6 +639,7 @@ type interactiveState struct {
 	recoverablePrompt    string
 	deferredQueuedPrompt string
 	recoverablePlan      *agent.ExecutionPlan
+	recoveryPreference   recoveryPreference
 	messages             i18n.Messages
 	tracker              *TaskTracker
 }
@@ -645,6 +666,7 @@ func newInteractiveState(runner *agent.Agent, skillStore *skills.Store, initialS
 		recoverablePrompt:    strings.TrimSpace(runtime.RecoverablePrompt),
 		deferredQueuedPrompt: strings.TrimSpace(runtime.DeferredQueuedPrompt),
 		recoverablePlan:      clonePlan(runtime.RecoverablePlan),
+		recoveryPreference:   normalizeRecoveryPreference(runtime.RecoveryPreference),
 		messages:             messages,
 		tracker:              tracker,
 	}
@@ -660,6 +682,7 @@ func (s *interactiveState) resetSession() {
 	s.clearRecoverablePrompt()
 	s.clearDeferredQueuedPrompt()
 	s.clearRecoverablePlan()
+	s.clearRecoveryPreference()
 	s.syncSkillPrompt()
 }
 
@@ -726,16 +749,26 @@ func (s *interactiveState) clearRecoverablePlan() {
 	s.recoverablePlan = nil
 }
 
+func (s *interactiveState) setRecoveryPreference(pref recoveryPreference) {
+	s.recoveryPreference = normalizeRecoveryPreference(string(pref))
+}
+
+func (s *interactiveState) clearRecoveryPreference() {
+	s.recoveryPreference = recoveryPreferenceNone
+}
+
 func (s *interactiveState) applyCheckpointEvent(event agent.Event) {
 	if s == nil {
 		return
 	}
 	if event.PlanState != nil {
 		s.setRecoverablePlan(event.PlanState)
-		return
 	}
-	if event.Type == "turn_error" && s.session.PendingPlan() == nil {
-		s.clearRecoverablePlan()
+	if event.Type == "turn_error" {
+		if s.session.PendingPlan() == nil {
+			s.clearRecoverablePlan()
+		}
+		s.setRecoveryPreference(s.recommendedRecoveryPreference())
 	}
 }
 
@@ -752,6 +785,7 @@ func (s *interactiveState) runtimeSnapshot() sessionstore.RuntimeState {
 		DeferredQueuedPrompt: strings.TrimSpace(s.deferredQueuedPrompt),
 		RecoverablePlan:      clonePlan(plan),
 		TaskBrief:            s.session.TaskBrief(),
+		RecoveryPreference:   string(s.recoveryPreference),
 	}
 }
 
@@ -765,6 +799,37 @@ func (s *interactiveState) hasRecoverablePrompt() bool {
 
 func (s *interactiveState) queuedStatusInput() string {
 	return strings.TrimSpace(s.deferredQueuedPrompt)
+}
+
+func (s *interactiveState) recommendedRecoveryPreference() recoveryPreference {
+	if s == nil || !s.canContinue() {
+		return recoveryPreferenceNone
+	}
+	if s.session.PendingPlan() != nil || s.recoverablePlan != nil || s.queuedStatusInput() != "" {
+		return recoveryPreferenceContinue
+	}
+	if s.hasRecoverablePrompt() {
+		return recoveryPreferenceRetry
+	}
+	return recoveryPreferenceNone
+}
+
+func (s *interactiveState) recoveryHintMessage() string {
+	if s == nil || !s.canContinue() {
+		return ""
+	}
+	preference := s.recoveryPreference
+	if preference == recoveryPreferenceNone {
+		preference = s.recommendedRecoveryPreference()
+	}
+	switch preference {
+	case recoveryPreferenceContinue:
+		return s.messages.RecoveryHintContinue()
+	case recoveryPreferenceRetry:
+		return s.messages.RecoveryHintRetry()
+	default:
+		return s.messages.RecoveryHint()
+	}
 }
 
 func (s *interactiveState) workspaceStatus() (workspace.GitStatus, error) {
@@ -805,8 +870,8 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
 		printIdleStatus(out, s.messages, theme, s.session.TaskBrief(), s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
-			queuedInput:     s.queuedStatusInput(),
-			showRecoveryTip: s.canContinue(),
+			queuedInput:  s.queuedStatusInput(),
+			recoveryHint: s.recoveryHintMessage(),
 		})
 		return interactiveCommandResult{handled: true}, nil
 	case "/continue":
@@ -1011,8 +1076,8 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
 	printTaskBriefStatus(out, messages, theme, brief)
-	if hints.showRecoveryTip {
-		fmt.Fprintln(out, theme.Info(messages.RecoveryHint()))
+	if strings.TrimSpace(hints.recoveryHint) != "" {
+		fmt.Fprintln(out, theme.Info(hints.recoveryHint))
 	}
 	if preview := queuedInputPreview(hints.queuedInput); preview != "" {
 		fmt.Fprintln(out, theme.Info(messages.StatusQueuedInput(preview)))
@@ -1070,6 +1135,17 @@ func printTaskBriefStatus(out io.Writer, messages i18n.Messages, theme Theme, br
 	}
 	if nextStep := strings.TrimSpace(brief.NextStep); nextStep != "" {
 		fmt.Fprintln(out, theme.Muted(messages.StatusTaskNextStep(nextStep)))
+	}
+}
+
+func normalizeRecoveryPreference(value string) recoveryPreference {
+	switch strings.TrimSpace(value) {
+	case string(recoveryPreferenceContinue):
+		return recoveryPreferenceContinue
+	case string(recoveryPreferenceRetry):
+		return recoveryPreferenceRetry
+	default:
+		return recoveryPreferenceNone
 	}
 }
 

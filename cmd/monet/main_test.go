@@ -612,7 +612,7 @@ func TestRunInteractiveRetryReplaysLastFailedPrompt(t *testing.T) {
 	if !strings.Contains(stdout.String(), "重试成功") {
 		t.Fatalf("missing retry success output: %q", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), messages.RecoveryHint()) {
+	if !strings.Contains(stderr.String(), messages.RecoveryHintRetry()) {
 		t.Fatalf("missing recovery hint: %q", stderr.String())
 	}
 }

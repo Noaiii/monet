@@ -93,6 +93,8 @@ type catalog struct {
 	noRetryAvailable                 string
 	noContinuableTask                string
 	recoveryHint                     string
+	recoveryHintContinue             string
+	recoveryHintRetry                string
 	noActiveTask                     string
 	statusHeader                     string
 	statusUsageSummary               func(int, int, int) string
@@ -266,6 +268,8 @@ var catalogs = map[string]catalog{
 		noRetryAvailable:                 "当前没有可重试的请求。",
 		noContinuableTask:                "当前没有可继续的任务或计划。",
 		recoveryHint:                     "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。",
+		recoveryHintContinue:             "推荐下一步: /continue 从最近恢复边界继续；如需原样重试最近一次请求，可输入 /retry。",
+		recoveryHintRetry:                "推荐下一步: /retry 原样重试最近一次请求；如需基于当前状态继续，也可输入 /continue。",
 		noActiveTask:                     "当前没有运行中的任务。",
 		statusHeader:                     "当前状态",
 		statusUsageSummary: func(sessionIn, sessionOut, sessionTotal int) string {
@@ -458,6 +462,8 @@ var catalogs = map[string]catalog{
 		noRetryAvailable:                 "There is no recent failed task to retry.",
 		noContinuableTask:                "There is no task or plan to continue.",
 		recoveryHint:                     "Use /continue to resume the current plan or recover the last failed/cancelled request. Use /retry to rerun the most recent failed request as-is.",
+		recoveryHintContinue:             "Recommended next step: /continue from the latest recovery boundary. Use /retry if you want to rerun the last request as-is.",
+		recoveryHintRetry:                "Recommended next step: /retry to rerun the most recent request as-is. Use /continue if you want to continue from the current state instead.",
 		noActiveTask:                     "No task is currently running.",
 		statusHeader:                     "Current status",
 		statusUsageSummary: func(sessionIn, sessionOut, sessionTotal int) string {
@@ -856,6 +862,14 @@ func (m Messages) NoContinuableTask() string {
 
 func (m Messages) RecoveryHint() string {
 	return m.catalog().recoveryHint
+}
+
+func (m Messages) RecoveryHintContinue() string {
+	return m.catalog().recoveryHintContinue
+}
+
+func (m Messages) RecoveryHintRetry() string {
+	return m.catalog().recoveryHintRetry
 }
 
 func (m Messages) NoActiveTask() string {

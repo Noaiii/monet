@@ -336,6 +336,16 @@
 - task brief 随 session snapshot 一起持久化，并在恢复 pending plan 时自动同步下一步和进展
 - `/status` 展示当前任务目标和下一步，降低长任务期间“现在到底在做什么”的不确定感
 
+### Iteration C8：恢复建议明确化
+
+状态：已完成
+
+交付物：
+
+- runtime state 记录 recovery preference，区分当前更推荐 `/continue` 还是 `/retry`
+- 失败、取消、暂停后输出更明确的恢复建议，减少用户自己判断恢复语义的成本
+- `/status` 在空闲状态下继续显示当前推荐恢复动作，重启恢复后也保持一致
+
 ## 6. 设计约束
 
 - 不把复杂业务逻辑塞进 `cmd/monet`

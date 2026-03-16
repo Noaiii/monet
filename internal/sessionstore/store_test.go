@@ -47,6 +47,7 @@ func TestSaveRoundTrip(t *testing.T) {
 				Constraints: []string{"保持交互简单"},
 				NextStep:    "2/2 更新文档",
 			},
+			RecoveryPreference: "continue",
 		},
 	}
 
@@ -78,6 +79,9 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 	if got.Runtime.TaskBrief == nil || got.Runtime.TaskBrief.Objective != "修复测试并更新文档" {
 		t.Fatalf("unexpected runtime task brief: %+v", got.Runtime.TaskBrief)
+	}
+	if got.Runtime.RecoveryPreference != "continue" {
+		t.Fatalf("unexpected recovery preference: %+v", got.Runtime)
 	}
 }
 
@@ -148,6 +152,7 @@ func TestSaveRuntimeUpdatesOnlyRuntimeSection(t *testing.T) {
 		TaskBrief: &agent.TaskBrief{
 			Objective: "继续执行当前任务",
 		},
+		RecoveryPreference: "retry",
 	}
 	if err := SaveRuntime(path, runtime); err != nil {
 		t.Fatalf("save runtime: %v", err)
@@ -162,6 +167,9 @@ func TestSaveRuntimeUpdatesOnlyRuntimeSection(t *testing.T) {
 	}
 	if got.Runtime.TaskBrief == nil || got.Runtime.TaskBrief.Objective != "继续执行当前任务" {
 		t.Fatalf("unexpected runtime task brief: %+v", got.Runtime.TaskBrief)
+	}
+	if got.Runtime.RecoveryPreference != "retry" {
+		t.Fatalf("unexpected recovery preference: %+v", got.Runtime)
 	}
 	if got.Session.SystemAdditions["skills"] != "## skill" || len(got.ActiveSkills) != 1 {
 		t.Fatalf("session data should be preserved, got %+v", got)

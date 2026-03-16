@@ -267,6 +267,7 @@
 - `/status` 会额外读取当前工作区的 Git 快照，展示分支和 dirty summary
 - `/status` 会读取 session 的 `task_brief`，展示当前任务目标和下一步
 - `/status` 会优先展示 `task_brief` 中最近的阻塞风险，帮助用户判断是继续、重试还是改约束
+- runtime state 会额外保存 recovery preference，用于在重启后仍明确推荐 `/continue` 或 `/retry`
 - TaskTracker 会保留当前阶段投影，让 `/status` 明确显示是在等模型、跑工具还是整理回答
 - 交互层会把本地排队中的补充输入和可恢复提示作为展示 hint 注入 `/status`，避免用户误判“输入是否记住”
 - 失败摘要会结合工具类型和错误原因推断“是否未落地任何改动”，降低用户误判
