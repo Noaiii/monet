@@ -290,9 +290,13 @@ func TestPrintIdleStatusShowsRecoveryHint(t *testing.T) {
 
 	var out bytes.Buffer
 	printIdleStatus(&out, messages, Theme{}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
-		recoveryHint: messages.RecoveryHintRetry(),
+		recoveryBoundary: messages.RecoveryBoundaryPrompt("修复这个错误"),
+		recoveryHint:     messages.RecoveryHintRetry(),
 	})
 
+	if !strings.Contains(out.String(), messages.RecoveryBoundaryPrompt("修复这个错误")) {
+		t.Fatalf("missing recovery boundary in %q", out.String())
+	}
 	if !strings.Contains(out.String(), messages.RecoveryHintRetry()) {
 		t.Fatalf("missing recovery hint in %q", out.String())
 	}
@@ -471,6 +475,9 @@ func TestInteractiveStateRecoveryHintPrefersRetryWithoutPlan(t *testing.T) {
 	if got := state.recoveryHintMessage(); got != messages.RecoveryHintRetry() {
 		t.Fatalf("unexpected retry hint: %q", got)
 	}
+	if got := state.recoveryBoundaryMessage(); got != messages.RecoveryBoundaryPrompt("重新生成补丁") {
+		t.Fatalf("unexpected retry boundary: %q", got)
+	}
 }
 
 func TestInteractiveStateRecoveryHintPrefersContinueWithPlan(t *testing.T) {
@@ -497,6 +504,9 @@ func TestInteractiveStateRecoveryHintPrefersContinueWithPlan(t *testing.T) {
 
 	if got := state.recoveryHintMessage(); got != messages.RecoveryHintContinue() {
 		t.Fatalf("unexpected continue hint: %q", got)
+	}
+	if got := state.recoveryBoundaryMessage(); got != messages.RecoveryBoundaryPlan("1/2 修复") {
+		t.Fatalf("unexpected continue boundary: %q", got)
 	}
 }
 

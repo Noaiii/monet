@@ -64,8 +64,9 @@ type interactiveCommandResult struct {
 }
 
 type statusDisplayHints struct {
-	queuedInput  string
-	recoveryHint string
+	queuedInput      string
+	recoveryBoundary string
+	recoveryHint     string
 }
 
 type recoveryPreference string
@@ -514,6 +515,9 @@ func printRecoveryHint(out io.Writer, messages i18n.Messages, theme Theme, state
 	if state == nil || !state.canContinue() {
 		return
 	}
+	if boundary := strings.TrimSpace(state.recoveryBoundaryMessage()); boundary != "" {
+		fmt.Fprintln(out, theme.Muted(boundary))
+	}
 	if hint := strings.TrimSpace(state.recoveryHintMessage()); hint != "" {
 		fmt.Fprintln(out, theme.Info(hint))
 	}
@@ -835,6 +839,25 @@ func (s *interactiveState) recoveryHintMessage() string {
 	}
 }
 
+func (s *interactiveState) recoveryBoundaryMessage() string {
+	if s == nil || !s.canContinue() {
+		return ""
+	}
+	plan := s.session.PendingPlan()
+	if plan == nil {
+		plan = s.recoverablePlan
+	}
+	if plan != nil {
+		if step := strings.TrimSpace(nextPlanBoundary(plan)); step != "" {
+			return s.messages.RecoveryBoundaryPlan(step)
+		}
+	}
+	if prompt := queuedInputPreview(s.recoverablePrompt); prompt != "" {
+		return s.messages.RecoveryBoundaryPrompt(prompt)
+	}
+	return ""
+}
+
 func (s *interactiveState) workspaceStatus() (workspace.GitStatus, error) {
 	if s == nil || s.runner == nil {
 		return workspace.GitStatus{}, nil
@@ -873,8 +896,9 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
 		printIdleStatus(out, s.messages, theme, s.session.TaskBrief(), s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
-			queuedInput:  s.queuedStatusInput(),
-			recoveryHint: s.recoveryHintMessage(),
+			queuedInput:      s.queuedStatusInput(),
+			recoveryBoundary: s.recoveryBoundaryMessage(),
+			recoveryHint:     s.recoveryHintMessage(),
 		})
 		return interactiveCommandResult{handled: true}, nil
 	case "/continue":
@@ -1081,6 +1105,9 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
 	printTaskBriefStatus(out, messages, theme, brief)
+	if strings.TrimSpace(hints.recoveryBoundary) != "" {
+		fmt.Fprintln(out, theme.Muted(hints.recoveryBoundary))
+	}
 	if strings.TrimSpace(hints.recoveryHint) != "" {
 		fmt.Fprintln(out, theme.Info(hints.recoveryHint))
 	}
@@ -1176,6 +1203,22 @@ func normalizeRecoveryPreference(value string) recoveryPreference {
 	default:
 		return recoveryPreferenceNone
 	}
+}
+
+func nextPlanBoundary(plan *agent.ExecutionPlan) string {
+	if plan == nil {
+		return ""
+	}
+	for index, step := range plan.Steps {
+		if step.Status == "" || step.Status == "pending" || step.Status == "in_progress" || step.Status == "failed" {
+			title := strings.TrimSpace(step.Title)
+			if title == "" {
+				continue
+			}
+			return fmt.Sprintf("%d/%d %s", index+1, len(plan.Steps), title)
+		}
+	}
+	return ""
 }
 
 // queuedInputPreview keeps /status compact by collapsing multi-line follow-up

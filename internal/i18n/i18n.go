@@ -92,6 +92,8 @@ type catalog struct {
 	taskToolFailureContinuing        string
 	noRetryAvailable                 string
 	noContinuableTask                string
+	recoveryBoundaryPrompt           func(string) string
+	recoveryBoundaryPlan             func(string) string
 	recoveryHint                     string
 	recoveryHintContinue             string
 	recoveryHintRetry                string
@@ -270,6 +272,8 @@ var catalogs = map[string]catalog{
 		taskToolFailureContinuing:        "工具执行失败，但当前任务仍在继续。",
 		noRetryAvailable:                 "当前没有可重试的请求。",
 		noContinuableTask:                "当前没有可继续的任务或计划。",
+		recoveryBoundaryPrompt:           func(preview string) string { return "恢复边界: 最近请求 " + preview },
+		recoveryBoundaryPlan:             func(step string) string { return "恢复边界: " + step },
 		recoveryHint:                     "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。",
 		recoveryHintContinue:             "推荐下一步: /continue 从最近恢复边界继续；如需原样重试最近一次请求，可输入 /retry。",
 		recoveryHintRetry:                "推荐下一步: /retry 原样重试最近一次请求；如需基于当前状态继续，也可输入 /continue。",
@@ -467,6 +471,8 @@ var catalogs = map[string]catalog{
 		taskToolFailureContinuing:        "The tool failed, but the current task is still continuing.",
 		noRetryAvailable:                 "There is no recent failed task to retry.",
 		noContinuableTask:                "There is no task or plan to continue.",
+		recoveryBoundaryPrompt:           func(preview string) string { return "Recovery boundary: latest request " + preview },
+		recoveryBoundaryPlan:             func(step string) string { return "Recovery boundary: " + step },
 		recoveryHint:                     "Use /continue to resume the current plan or recover the last failed/cancelled request. Use /retry to rerun the most recent failed request as-is.",
 		recoveryHintContinue:             "Recommended next step: /continue from the latest recovery boundary. Use /retry if you want to rerun the last request as-is.",
 		recoveryHintRetry:                "Recommended next step: /retry to rerun the most recent request as-is. Use /continue if you want to continue from the current state instead.",
@@ -867,6 +873,14 @@ func (m Messages) NoRetryAvailable() string {
 
 func (m Messages) NoContinuableTask() string {
 	return m.catalog().noContinuableTask
+}
+
+func (m Messages) RecoveryBoundaryPrompt(preview string) string {
+	return m.catalog().recoveryBoundaryPrompt(preview)
+}
+
+func (m Messages) RecoveryBoundaryPlan(step string) string {
+	return m.catalog().recoveryBoundaryPlan(step)
 }
 
 func (m Messages) RecoveryHint() string {

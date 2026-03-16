@@ -80,6 +80,12 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.NoContinuableTask(); got != "当前没有可继续的任务或计划。" {
 		t.Fatalf("unexpected no continuable task text: %q", got)
 	}
+	if got := msgs.RecoveryBoundaryPrompt("修复这个错误"); got != "恢复边界: 最近请求 修复这个错误" {
+		t.Fatalf("unexpected recovery boundary prompt text: %q", got)
+	}
+	if got := msgs.RecoveryBoundaryPlan("2/3 修复代码"); got != "恢复边界: 2/3 修复代码" {
+		t.Fatalf("unexpected recovery boundary plan text: %q", got)
+	}
 	if got := msgs.RecoveryHint(); got != "可输入 /continue 继续当前计划或恢复刚才失败/取消的请求；如需原样重试最近一次请求，可输入 /retry。" {
 		t.Fatalf("unexpected recovery hint text: %q", got)
 	}
