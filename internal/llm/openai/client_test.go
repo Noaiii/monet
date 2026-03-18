@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,6 +229,103 @@ func TestCreateStreamParsesToolCalls(t *testing.T) {
 	}
 }
 
+func TestCreateStreamReturnsOnStopFinishReasonWithoutDone(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
+	reader := newBlockingStreamReader(strings.Join([]string{
+		`data: {"choices":[{"delta":{"role":"assistant","content":"hel"}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}`,
+		``,
+		``,
+	}, "\n"))
+	defer reader.Release()
+
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(reader),
+		}, nil
+	})
+
+	type result struct {
+		resp llm.Response
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, err := client.CreateStream(context.Background(), llm.Request{
+			Messages: []llm.Message{{Role: "user", Content: "hello"}},
+		}, nil)
+		done <- result{resp: resp, err: err}
+	}()
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("create stream: %v", got.err)
+		}
+		if got.resp.Content != "hello" {
+			t.Fatalf("unexpected content: %q", got.resp.Content)
+		}
+		if got.resp.Usage.TotalTokens != 17 {
+			t.Fatalf("unexpected usage: %+v", got.resp.Usage)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("CreateStream did not return after finish_reason")
+	}
+}
+
+func TestCreateStreamReturnsOnToolCallFinishReasonWithoutDone(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
+	reader := newBlockingStreamReader(strings.Join([]string{
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\""}}]}}]}`,
+		``,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"README.md\"}"}}]},"finish_reason":"tool_calls"}]}`,
+		``,
+		``,
+	}, "\n"))
+	defer reader.Release()
+
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(reader),
+		}, nil
+	})
+
+	type result struct {
+		resp llm.Response
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, err := client.CreateStream(context.Background(), llm.Request{
+			Messages: []llm.Message{{Role: "user", Content: "inspect"}},
+		}, nil)
+		done <- result{resp: resp, err: err}
+	}()
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("create stream: %v", got.err)
+		}
+		if len(got.resp.ToolCalls) != 1 {
+			t.Fatalf("unexpected tool call count: %d", len(got.resp.ToolCalls))
+		}
+		if got.resp.ToolCalls[0].Name != "read_file" {
+			t.Fatalf("unexpected tool name: %+v", got.resp.ToolCalls[0])
+		}
+		if got := string(got.resp.ToolCalls[0].Arguments); got != `{"path":"README.md"}` {
+			t.Fatalf("unexpected tool args: %q", got)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("CreateStream did not return after tool_calls finish_reason")
+	}
+}
+
 func TestCreateStreamReturnsFriendlyTimeoutError(t *testing.T) {
 	client := NewClient("https://example.test/v1", "test-key", "test-model", 2*time.Second)
 	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -271,4 +369,44 @@ func (r timeoutReader) Read(p []byte) (int, error) {
 		return r.read(p)
 	}
 	return 0, errors.New("unexpected read")
+}
+
+type blockingStreamReader struct {
+	mu      sync.Mutex
+	data    []byte
+	offset  int
+	release chan struct{}
+}
+
+func newBlockingStreamReader(data string) *blockingStreamReader {
+	return &blockingStreamReader{
+		data:    []byte(data),
+		release: make(chan struct{}),
+	}
+}
+
+func (r *blockingStreamReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	if r.offset < len(r.data) {
+		n := copy(p, r.data[r.offset:])
+		r.offset += n
+		r.mu.Unlock()
+		return n, nil
+	}
+	release := r.release
+	r.mu.Unlock()
+
+	<-release
+	return 0, io.EOF
+}
+
+func (r *blockingStreamReader) Release() {
+	r.mu.Lock()
+	release := r.release
+	r.release = nil
+	r.mu.Unlock()
+
+	if release != nil {
+		close(release)
+	}
 }

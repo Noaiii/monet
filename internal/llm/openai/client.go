@@ -393,12 +393,12 @@ func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error
 
 		trimmed := strings.TrimRight(line, "\r\n")
 		if trimmed == "" {
-			done, procErr := processStreamEvent(eventLines, &acc, onChunk)
+			done, finished, procErr := processStreamEvent(eventLines, &acc, onChunk)
 			if procErr != nil {
 				return llm.Response{}, procErr
 			}
 			eventLines = nil
-			if done {
+			if done || finished {
 				return acc.response(), nil
 			}
 		} else if strings.HasPrefix(trimmed, "data:") {
@@ -407,11 +407,11 @@ func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error
 
 		if err == io.EOF {
 			if len(eventLines) > 0 {
-				done, procErr := processStreamEvent(eventLines, &acc, onChunk)
+				done, finished, procErr := processStreamEvent(eventLines, &acc, onChunk)
 				if procErr != nil {
 					return llm.Response{}, procErr
 				}
-				if done {
+				if done || finished {
 					return acc.response(), nil
 				}
 			}
@@ -458,22 +458,22 @@ func formatTimeout(timeout time.Duration) string {
 	return timeout.Round(time.Millisecond).String()
 }
 
-func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm.StreamChunk) error) (bool, error) {
+func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm.StreamChunk) error) (bool, bool, error) {
 	if len(lines) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 
 	data := strings.Join(lines, "\n")
 	if data == "[DONE]" {
-		return true, nil
+		return true, false, nil
 	}
 
 	var resp chatStreamResponse
 	if err := json.Unmarshal([]byte(data), &resp); err != nil {
-		return false, fmt.Errorf("decode stream event: %w", err)
+		return false, false, fmt.Errorf("decode stream event: %w", err)
 	}
 	if resp.Error != nil {
-		return false, fmt.Errorf("provider error: %s", resp.Error.Message)
+		return false, false, fmt.Errorf("provider error: %s", resp.Error.Message)
 	}
 	if resp.Usage != nil {
 		acc.usage = llm.Usage{
@@ -483,21 +483,29 @@ func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm
 		}
 	}
 
+	finished := false
 	for _, choice := range resp.Choices {
 		if choice.Delta.Content != "" {
 			acc.content.WriteString(choice.Delta.Content)
 			if onChunk != nil {
 				if err := onChunk(llm.StreamChunk{Content: choice.Delta.Content}); err != nil {
-					return false, err
+					return false, false, err
 				}
 			}
 		}
 		for _, toolCall := range choice.Delta.ToolCalls {
 			acc.addToolCall(toolCall)
 		}
+		if strings.TrimSpace(choice.FinishReason) != "" {
+			finished = true
+		}
 	}
 
-	return false, nil
+	// Some OpenAI-compatible providers emit a final chunk with finish_reason but
+	// never send a trailing [DONE] marker or promptly close the connection. Once
+	// finish_reason arrives, the model has completed the turn, so prefer a clean
+	// return over hanging the interactive loop on provider-specific framing.
+	return false, finished, nil
 }
 
 func (a *streamAccumulator) addToolCall(call chatStreamToolCall) {
