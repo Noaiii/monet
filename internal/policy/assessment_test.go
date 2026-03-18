@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"monet/internal/i18n"
@@ -79,5 +80,32 @@ func TestAssessGitAddScopedIsLowRisk(t *testing.T) {
 	}
 	if assessment.Reason == "" {
 		t.Fatalf("expected reason, got %+v", assessment)
+	}
+}
+
+func TestAssessApplyPatchNormalizesMalformedHeaders(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	assessment := Assess(messages, Request{
+		ToolName: "apply_patch",
+		Args: []byte(`{"patch":"*** Begin Patch
+Add File: snake.html
+*** Begin Patch
+Add File: snake.html
+<!DOCTYPE html>
+End Patch"}`),
+	})
+
+	if assessment.Level != RiskMedium {
+		t.Fatalf("expected medium risk, got %q", assessment.Level)
+	}
+	if assessment.RememberKey != "apply_patch:edit" {
+		t.Fatalf("unexpected remember key: %q", assessment.RememberKey)
+	}
+	if !strings.Contains(assessment.Summary, "*** Add File: snake.html") {
+		t.Fatalf("expected normalized patch preview, got: %q", assessment.Summary)
 	}
 }

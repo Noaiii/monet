@@ -231,3 +231,72 @@ func TestApplyPatchRecoversMalformedJSONArgsWithTrailingAddFileContent(t *testin
 		t.Fatalf("unexpected recovered content: %q", content)
 	}
 }
+
+func TestApplyPatchNormalizesRepeatedMalformedHeaders(t *testing.T) {
+	root := t.TempDir()
+	tool := NewApplyPatchTool(root)
+
+	args, err := json.Marshal(map[string]any{
+		"patch": strings.Join([]string{
+			"*** Begin Patch",
+			"Add File: snake.html",
+			"*** Begin Patch",
+			"Add File: snake.html",
+			"<!DOCTYPE html>",
+			"<html lang=\"zh-CN\"></html>",
+			"End Patch",
+		}, "\n"),
+	})
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+
+	if _, err := tool.Call(context.Background(), args); err != nil {
+		t.Fatalf("apply patch: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(root, "snake.html"))
+	if err != nil {
+		t.Fatalf("read file: %v", err)
+	}
+	if !strings.Contains(string(got), "<html lang=\"zh-CN\"></html>") {
+		t.Fatalf("unexpected content: %q", string(got))
+	}
+}
+
+func TestApplyPatchNormalizesMoveDirectiveHeader(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "before.txt")
+	if err := os.WriteFile(source, []byte("alpha\nbeta\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	tool := NewApplyPatchTool(root)
+	args, err := json.Marshal(map[string]any{
+		"patch": strings.Join([]string{
+			"Begin Patch",
+			"Update File: before.txt",
+			"Move to: after.txt",
+			"@@",
+			" alpha",
+			"-beta",
+			"+gamma",
+			"End Patch",
+		}, "\n"),
+	})
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+
+	if _, err := tool.Call(context.Background(), args); err != nil {
+		t.Fatalf("apply patch: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(root, "after.txt"))
+	if err != nil {
+		t.Fatalf("read moved file: %v", err)
+	}
+	if string(got) != "alpha\ngamma\n" {
+		t.Fatalf("unexpected moved content: %q", string(got))
+	}
+}

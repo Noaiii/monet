@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"monet/internal/i18n"
+	"monet/internal/tools"
 )
 
 const (
@@ -79,10 +80,8 @@ func assessRunCommand(messages i18n.Messages, req Request, assessment Assessment
 }
 
 func assessApplyPatch(messages i18n.Messages, req Request, assessment Assessment) Assessment {
-	var input struct {
-		Patch string `json:"patch"`
-	}
-	if err := json.Unmarshal(req.Args, &input); err != nil || strings.TrimSpace(input.Patch) == "" {
+	input, ok := decodeNormalizedApplyPatchArgs(req.Args)
+	if !ok {
 		assessment.RememberKey = "apply_patch:unknown"
 		return assessment
 	}
@@ -168,10 +167,7 @@ func summarizeRequest(messages i18n.Messages, req Request) string {
 			return messages.ApprovalCommand(command)
 		}
 	case "apply_patch":
-		var input struct {
-			Patch string `json:"patch"`
-		}
-		if err := json.Unmarshal(req.Args, &input); err == nil && strings.TrimSpace(input.Patch) != "" {
+		if input, ok := decodeNormalizedApplyPatchArgs(req.Args); ok {
 			return messages.ApprovalPatchPreview(previewPatch(input.Patch))
 		}
 	case "git_add":
@@ -215,6 +211,22 @@ func previewPatch(patch string) string {
 		lines = append(lines[:12], "[truncated]")
 	}
 	return strings.Join(lines, "\n")
+}
+
+func decodeNormalizedApplyPatchArgs(args json.RawMessage) (struct {
+	Patch string `json:"patch"`
+}, bool) {
+	var input struct {
+		Patch string `json:"patch"`
+	}
+	normalized, err := tools.NormalizeApplyPatchArgs(args)
+	if err != nil {
+		return input, false
+	}
+	if err := json.Unmarshal(normalized, &input); err != nil || strings.TrimSpace(input.Patch) == "" {
+		return input, false
+	}
+	return input, true
 }
 
 func normalizeCommand(command string) string {

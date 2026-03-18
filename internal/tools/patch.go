@@ -95,6 +95,12 @@ func (t *applyPatchTool) NormalizeArgs(args json.RawMessage) (json.RawMessage, e
 	return normalizeApplyPatchArgs(args)
 }
 
+// NormalizeApplyPatchArgs repairs common provider formatting drift so approval
+// and execution can reason over the same canonical patch document.
+func NormalizeApplyPatchArgs(args json.RawMessage) (json.RawMessage, error) {
+	return normalizeApplyPatchArgs(args)
+}
+
 func normalizeApplyPatchArgs(args json.RawMessage) (json.RawMessage, error) {
 	input, err := decodeApplyPatchArgs(args)
 	if err != nil {
@@ -104,6 +110,7 @@ func normalizeApplyPatchArgs(args json.RawMessage) (json.RawMessage, error) {
 		}
 		input = recovered
 	}
+	input.Patch = normalizePatchDocument(input.Patch)
 
 	normalized, marshalErr := json.Marshal(input)
 	if marshalErr != nil {
@@ -159,24 +166,182 @@ func recoverPatchDocument(raw string) (string, bool) {
 		return "", false
 	}
 
-	begin := strings.Index(raw, "*** Begin Patch")
+	begin, _ := findPatchMarker(raw, []string{"*** Begin Patch", "Begin Patch"})
 	if begin < 0 {
 		return "", false
 	}
 	raw = raw[begin:]
 
-	const endMarker = "*** End Patch"
-	end := strings.LastIndex(raw, endMarker)
+	end, endMarker := findLastPatchMarker(raw, []string{"*** End Patch", "End Patch"})
 	if end < 0 {
 		return "", false
 	}
 
-	patch := strings.TrimSpace(raw[:end+len(endMarker)])
+	patch := normalizePatchDocument(strings.TrimSpace(raw[:end+len(endMarker)]))
 	trailing := strings.TrimSpace(raw[end+len(endMarker):])
 	if trailing != "" {
 		patch = appendTrailingAddFileContent(patch, trailing)
 	}
 	return patch, true
+}
+
+func findPatchMarker(raw string, markers []string) (int, string) {
+	bestIndex := -1
+	bestMarker := ""
+	for _, marker := range markers {
+		index := strings.Index(raw, marker)
+		if index < 0 {
+			continue
+		}
+		if bestIndex == -1 || index < bestIndex {
+			bestIndex = index
+			bestMarker = marker
+		}
+	}
+	return bestIndex, bestMarker
+}
+
+func findLastPatchMarker(raw string, markers []string) (int, string) {
+	bestIndex := -1
+	bestMarker := ""
+	for _, marker := range markers {
+		index := strings.LastIndex(raw, marker)
+		if index > bestIndex {
+			bestIndex = index
+			bestMarker = marker
+		}
+	}
+	return bestIndex, bestMarker
+}
+
+type patchControlKind int
+
+const (
+	patchControlUnknown patchControlKind = iota
+	patchControlBegin
+	patchControlEnd
+	patchControlAdd
+	patchControlDelete
+	patchControlUpdate
+	patchControlMove
+	patchControlEndOfFile
+)
+
+// normalizePatchDocument canonicalizes common near-miss patch headers without
+// widening the parser itself. Content lines are preserved verbatim.
+func normalizePatchDocument(raw string) string {
+	lines := splitPatchLines(raw)
+	if len(lines) == 0 {
+		return strings.TrimSpace(raw)
+	}
+
+	normalized := make([]string, 0, len(lines)+1)
+	seenBegin := false
+	seenEnd := false
+	currentAction := ""
+	currentActionHasBody := false
+
+	appendBegin := func() {
+		if seenBegin {
+			return
+		}
+		normalized = append(normalized, "*** Begin Patch")
+		seenBegin = true
+	}
+
+	appendContent := func(line string) {
+		normalized = append(normalized, line)
+		if currentAction != "" {
+			currentActionHasBody = true
+		}
+	}
+
+	for _, line := range lines {
+		canonical, kind, ok := canonicalizePatchControlLine(line)
+		if !ok {
+			appendContent(line)
+			continue
+		}
+
+		switch kind {
+		case patchControlBegin:
+			if !seenBegin {
+				appendBegin()
+				continue
+			}
+			if !currentActionHasBody {
+				continue
+			}
+			appendContent(line)
+		case patchControlEnd:
+			appendBegin()
+			if seenEnd {
+				continue
+			}
+			normalized = append(normalized, canonical)
+			seenEnd = true
+			currentAction = ""
+			currentActionHasBody = false
+		case patchControlAdd, patchControlDelete, patchControlUpdate:
+			appendBegin()
+			if currentAction == canonical && !currentActionHasBody {
+				continue
+			}
+			normalized = append(normalized, canonical)
+			currentAction = canonical
+			currentActionHasBody = false
+		case patchControlMove:
+			if strings.HasPrefix(currentAction, "*** Update File: ") && !currentActionHasBody {
+				if len(normalized) > 0 && normalized[len(normalized)-1] == canonical {
+					continue
+				}
+				normalized = append(normalized, canonical)
+				continue
+			}
+			appendContent(line)
+		case patchControlEndOfFile:
+			if strings.HasPrefix(currentAction, "*** Update File: ") {
+				normalized = append(normalized, canonical)
+				currentActionHasBody = true
+				continue
+			}
+			appendContent(line)
+		default:
+			appendContent(line)
+		}
+	}
+
+	return strings.Join(normalized, "\n")
+}
+
+func canonicalizePatchControlLine(line string) (string, patchControlKind, bool) {
+	trimmed := strings.TrimSpace(line)
+	switch {
+	case trimmed == "*** Begin Patch" || trimmed == "Begin Patch":
+		return "*** Begin Patch", patchControlBegin, true
+	case trimmed == "*** End Patch" || trimmed == "End Patch":
+		return "*** End Patch", patchControlEnd, true
+	case trimmed == "*** End of File" || trimmed == "End of File":
+		return "*** End of File", patchControlEndOfFile, true
+	case strings.HasPrefix(trimmed, "*** Add File: "):
+		return trimmed, patchControlAdd, true
+	case strings.HasPrefix(trimmed, "Add File: "):
+		return "*** " + trimmed, patchControlAdd, true
+	case strings.HasPrefix(trimmed, "*** Delete File: "):
+		return trimmed, patchControlDelete, true
+	case strings.HasPrefix(trimmed, "Delete File: "):
+		return "*** " + trimmed, patchControlDelete, true
+	case strings.HasPrefix(trimmed, "*** Update File: "):
+		return trimmed, patchControlUpdate, true
+	case strings.HasPrefix(trimmed, "Update File: "):
+		return "*** " + trimmed, patchControlUpdate, true
+	case strings.HasPrefix(trimmed, "*** Move to: "):
+		return trimmed, patchControlMove, true
+	case strings.HasPrefix(trimmed, "Move to: "):
+		return "*** " + trimmed, patchControlMove, true
+	default:
+		return "", patchControlUnknown, false
+	}
 }
 
 // Some providers occasionally return an Add File patch with the actual file
