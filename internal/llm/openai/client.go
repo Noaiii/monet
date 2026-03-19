@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"monet/internal/llm"
@@ -23,10 +24,15 @@ type Client struct {
 	apiKeyEnv      string
 	model          string
 	requestTimeout time.Duration
-	httpClient     *http.Client
+	// streamStartTimeout bounds how long interactive streaming can wait for the
+	// first provider event before falling back to a regular non-stream request.
+	// Tests may override it to exercise the fallback deterministically.
+	streamStartTimeout time.Duration
+	httpClient         *http.Client
 }
 
 const defaultRequestTimeout = 5 * time.Minute
+const defaultStreamStartTimeout = 45 * time.Second
 const defaultAPIKeyEnv = "OPENAI_API_KEY"
 
 func NewClient(baseURL, apiKey, model string, requestTimeout time.Duration) *Client {
@@ -261,6 +267,82 @@ func (c *Client) CreateStream(ctx context.Context, req llm.Request, onChunk func
 	ctx, cancel := c.withRequestTimeout(ctx)
 	defer cancel()
 
+	startTimeout := c.effectiveStreamStartTimeout()
+	if startTimeout <= 0 {
+		return c.createStreamingResponse(ctx, req, onChunk, nil)
+	}
+
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	defer streamCancel()
+
+	var signalOnce sync.Once
+	streamStarted := make(chan struct{})
+	resultCh := make(chan streamResult, 1)
+	go func() {
+		resp, err := c.createStreamingResponse(streamCtx, req, onChunk, func() {
+			signalOnce.Do(func() {
+				close(streamStarted)
+			})
+		})
+		resultCh <- streamResult{resp: resp, err: err}
+	}()
+
+	timer := time.NewTimer(startTimeout)
+	defer timer.Stop()
+
+	for {
+		var timerCh <-chan time.Time
+		if timer != nil {
+			timerCh = timer.C
+		}
+		select {
+		case result := <-resultCh:
+			return result.resp, result.err
+		case <-streamStarted:
+			if timer != nil && !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer = nil
+			result := <-resultCh
+			return result.resp, result.err
+		case <-timerCh:
+			// Some OpenAI-compatible providers keep the streaming request open
+			// without sending the first SSE event for a long time. Once the start
+			// timeout elapses, cancel that attempt and fall back to a regular
+			// request so the interactive UI does not look dead for minutes.
+			streamCancel()
+			return c.Create(ctx, req)
+		}
+	}
+}
+
+type streamResult struct {
+	resp llm.Response
+	err  error
+}
+
+func (c *Client) effectiveStreamStartTimeout() time.Duration {
+	if c.streamStartTimeout > 0 {
+		return c.streamStartTimeout
+	}
+	if c.requestTimeout <= 0 {
+		return defaultStreamStartTimeout
+	}
+	timeout := c.requestTimeout / 3
+	switch {
+	case timeout < 10*time.Second:
+		return 0
+	case timeout > defaultStreamStartTimeout:
+		return defaultStreamStartTimeout
+	default:
+		return timeout
+	}
+}
+
+func (c *Client) createStreamingResponse(ctx context.Context, req llm.Request, onChunk func(llm.StreamChunk) error, onActivity func()) (llm.Response, error) {
 	payload := buildChatRequest(c.model, req)
 	payload.Stream = true
 	payload.StreamOptions = &chatStreamOptions{IncludeUsage: true}
@@ -271,7 +353,7 @@ func (c *Client) CreateStream(ctx context.Context, req llm.Request, onChunk func
 	}
 	defer resp.Body.Close()
 
-	out, err := decodeStreamingResponse(resp.Body, onChunk)
+	out, err := decodeStreamingResponse(resp.Body, onChunk, onActivity)
 	if err != nil {
 		return llm.Response{}, c.wrapRequestError("read_stream", "read stream", err)
 	}
@@ -378,7 +460,7 @@ func (c *Client) missingAPIKeyError() error {
 	return fmt.Errorf("API key is not set; set %s or pass -api-key", defaultAPIKeyEnv)
 }
 
-func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error) (llm.Response, error) {
+func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error, onActivity func()) (llm.Response, error) {
 	reader := bufio.NewReader(body)
 	acc := streamAccumulator{
 		toolCalls: make(map[int]*toolCallAccumulator),
@@ -393,7 +475,7 @@ func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error
 
 		trimmed := strings.TrimRight(line, "\r\n")
 		if trimmed == "" {
-			done, finished, procErr := processStreamEvent(eventLines, &acc, onChunk)
+			done, finished, procErr := processStreamEvent(eventLines, &acc, onChunk, onActivity)
 			if procErr != nil {
 				return llm.Response{}, procErr
 			}
@@ -407,7 +489,7 @@ func decodeStreamingResponse(body io.Reader, onChunk func(llm.StreamChunk) error
 
 		if err == io.EOF {
 			if len(eventLines) > 0 {
-				done, finished, procErr := processStreamEvent(eventLines, &acc, onChunk)
+				done, finished, procErr := processStreamEvent(eventLines, &acc, onChunk, onActivity)
 				if procErr != nil {
 					return llm.Response{}, procErr
 				}
@@ -458,7 +540,7 @@ func formatTimeout(timeout time.Duration) string {
 	return timeout.Round(time.Millisecond).String()
 }
 
-func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm.StreamChunk) error) (bool, bool, error) {
+func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm.StreamChunk) error, onActivity func()) (bool, bool, error) {
 	if len(lines) == 0 {
 		return false, false, nil
 	}
@@ -481,6 +563,9 @@ func processStreamEvent(lines []string, acc *streamAccumulator, onChunk func(llm
 			OutputTokens: resp.Usage.CompletionTokens,
 			TotalTokens:  resp.Usage.TotalTokens,
 		}
+	}
+	if onActivity != nil && (len(resp.Choices) > 0 || resp.Usage != nil) {
+		onActivity()
 	}
 
 	finished := false

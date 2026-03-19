@@ -326,6 +326,58 @@ func TestCreateStreamReturnsOnToolCallFinishReasonWithoutDone(t *testing.T) {
 	}
 }
 
+func TestCreateStreamFallsBackToCreateWhenStreamNeverStarts(t *testing.T) {
+	client := NewClient("https://example.test/v1", "test-key", "test-model", time.Second)
+	client.streamStartTimeout = 40 * time.Millisecond
+
+	var mu sync.Mutex
+	var requestKinds []string
+	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read request body: %v", err)
+		}
+		var payload chatRequest
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("decode payload: %v", err)
+		}
+		if payload.Stream {
+			mu.Lock()
+			requestKinds = append(requestKinds, "stream")
+			mu.Unlock()
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		mu.Lock()
+		requestKinds = append(requestKinds, "create")
+		mu.Unlock()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{
+				"choices":[{"message":{"role":"assistant","content":"done"}}],
+				"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}
+			}`)),
+		}, nil
+	})
+
+	resp, err := client.CreateStream(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("create stream with fallback: %v", err)
+	}
+	if resp.Content != "done" {
+		t.Fatalf("unexpected fallback content: %q", resp.Content)
+	}
+	mu.Lock()
+	if got := strings.Join(requestKinds, ","); got != "stream,create" {
+		mu.Unlock()
+		t.Fatalf("expected stream fallback order, got %q", got)
+	}
+	mu.Unlock()
+}
+
 func TestCreateStreamReturnsFriendlyTimeoutError(t *testing.T) {
 	client := NewClient("https://example.test/v1", "test-key", "test-model", 2*time.Second)
 	client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {

@@ -67,10 +67,10 @@ func (a *StatusAnimator) start(message string, delay time.Duration) {
 	a.running = true
 	a.mu.Unlock()
 
-	go a.run(stopCh, message, delay)
+	go a.run(stopCh, message, delay, time.Now())
 }
 
-func (a *StatusAnimator) run(stopCh chan struct{}, message string, delay time.Duration) {
+func (a *StatusAnimator) run(stopCh chan struct{}, message string, delay time.Duration, startedAt time.Time) {
 	if delay <= 0 {
 		delay = 0
 	}
@@ -92,7 +92,7 @@ func (a *StatusAnimator) run(stopCh chan struct{}, message string, delay time.Du
 	index := 0
 
 	for {
-		a.render(frames[index%len(frames)], message)
+		a.render(frames[index%len(frames)], message, startedAt)
 		index++
 
 		select {
@@ -104,13 +104,13 @@ func (a *StatusAnimator) run(stopCh chan struct{}, message string, delay time.Du
 	}
 }
 
-func (a *StatusAnimator) render(frame, message string) {
+func (a *StatusAnimator) render(frame, message string, startedAt time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.running || a.out == nil {
 		return
 	}
-	line := fmt.Sprintf("\r\033[2K[%s] %s", frame, message)
+	line := fmt.Sprintf("\r\033[2K[%s] %s%s", frame, message, statusElapsedSuffix(time.Since(startedAt)))
 	_, _ = io.WriteString(a.out, a.theme.Info(line))
 }
 
@@ -121,4 +121,17 @@ func (a *StatusAnimator) clearLine() {
 		return
 	}
 	_, _ = io.WriteString(a.out, "\r\033[2K")
+}
+
+func statusElapsedSuffix(elapsed time.Duration) string {
+	if elapsed < time.Second {
+		return ""
+	}
+	totalSeconds := int(elapsed.Round(time.Second) / time.Second)
+	if totalSeconds < 60 {
+		return fmt.Sprintf(" · %ds", totalSeconds)
+	}
+	minutes := totalSeconds / 60
+	seconds := totalSeconds % 60
+	return fmt.Sprintf(" · %dm%02ds", minutes, seconds)
 }
