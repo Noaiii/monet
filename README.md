@@ -266,3 +266,7 @@ For updates, use hunks with lines prefixed by:
 
 - This is still an MVP. It has basic session history compaction, but does not yet include checkpointing or model-based summarization.
 - If you publish this module, you will likely want to replace the local module path in `go.mod`.
+
+## License
+
+MIT. See `LICENSE`.
