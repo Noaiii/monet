@@ -1,5 +1,7 @@
 # monet
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 `monet` is a local coding agent CLI written in Go, inspired by tools like Claude Code and Codex.
 It runs in your workspace, talks to OpenAI-compatible models, and helps with file inspection, patch-based edits, Git-aware changes, and optional shell execution.
 
