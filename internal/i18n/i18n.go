@@ -104,7 +104,7 @@ type catalog struct {
 	statusHeader                         string
 	statusUsageSummary                   func(int, int, int) string
 	statusContextWaterline               func(string) string
-	statusContextCompaction              func(int, int, int, int, int, int) string
+	statusContextCompaction              func(int, int, int, int, int, int, int, int) string
 	statusTaskObjective                  func(string) string
 	statusTaskConstraint                 func(string) string
 	statusTaskDecision                   func(string) string
@@ -300,11 +300,13 @@ var catalogs = map[string]catalog{
 			)
 		},
 		statusContextWaterline: func(stage string) string { return "上下文水位: " + contextWaterlineLabel("zh", stage) },
-		statusContextCompaction: func(before, after, trimmed, folded, deduped, summaryLines int) string {
+		statusContextCompaction: func(before, after, beforeRunes, afterRunes, trimmed, folded, deduped, summaryLines int) string {
 			return fmt.Sprintf(
-				"最近整理: 消息 %d -> %d，裁剪工具输出 %d，折叠工具往返 %d，去重失败 %d，摘要行 %d",
+				"最近整理: 消息 %d -> %d，估算上下文 %d -> %d 字符，裁剪工具输出 %d，折叠工具往返 %d，去重失败 %d，摘要行 %d",
 				before,
 				after,
+				beforeRunes,
+				afterRunes,
 				trimmed,
 				folded,
 				deduped,
@@ -518,11 +520,13 @@ var catalogs = map[string]catalog{
 			)
 		},
 		statusContextWaterline: func(stage string) string { return "Context waterline: " + contextWaterlineLabel("en", stage) },
-		statusContextCompaction: func(before, after, trimmed, folded, deduped, summaryLines int) string {
+		statusContextCompaction: func(before, after, beforeRunes, afterRunes, trimmed, folded, deduped, summaryLines int) string {
 			return fmt.Sprintf(
-				"Latest cleanup: messages %d -> %d, trimmed tool outputs %d, folded tool rounds %d, deduplicated failures %d, summary lines %d",
+				"Latest cleanup: messages %d -> %d, estimated context %d -> %d chars, trimmed tool outputs %d, folded tool rounds %d, deduplicated failures %d, summary lines %d",
 				before,
 				after,
+				beforeRunes,
+				afterRunes,
 				trimmed,
 				folded,
 				deduped,
@@ -966,8 +970,8 @@ func (m Messages) StatusContextWaterline(stage string) string {
 	return m.catalog().statusContextWaterline(normalize(stage))
 }
 
-func (m Messages) StatusContextCompaction(before, after, trimmed, folded, deduped, summaryLines int) string {
-	return m.catalog().statusContextCompaction(before, after, trimmed, folded, deduped, summaryLines)
+func (m Messages) StatusContextCompaction(before, after, beforeRunes, afterRunes, trimmed, folded, deduped, summaryLines int) string {
+	return m.catalog().statusContextCompaction(before, after, beforeRunes, afterRunes, trimmed, folded, deduped, summaryLines)
 }
 
 func (m Messages) StatusTaskObjective(objective string) string {

@@ -328,19 +328,21 @@ func TestPrintIdleStatusShowsContextReport(t *testing.T) {
 
 	var out bytes.Buffer
 	printIdleStatus(&out, messages, Theme{}, nil, nil, &contextmgr.Report{
-		Stage:                contextmgr.WaterlineCompacting,
-		OriginalMessages:     18,
-		FinalMessages:        12,
-		SummaryLines:         7,
-		TrimmedToolOutputs:   2,
-		FoldedToolRounds:     1,
-		DeduplicatedFailures: 3,
+		Stage:                  contextmgr.WaterlineCompacting,
+		OriginalMessages:       18,
+		FinalMessages:          12,
+		OriginalEstimatedRunes: 5200,
+		FinalEstimatedRunes:    2800,
+		SummaryLines:           7,
+		TrimmedToolOutputs:     2,
+		FoldedToolRounds:       1,
+		DeduplicatedFailures:   3,
 	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
 
 	if !strings.Contains(out.String(), messages.StatusContextWaterline("compacting")) {
 		t.Fatalf("missing context waterline in %q", out.String())
 	}
-	if !strings.Contains(out.String(), messages.StatusContextCompaction(18, 12, 2, 1, 3, 7)) {
+	if !strings.Contains(out.String(), messages.StatusContextCompaction(18, 12, 5200, 2800, 2, 1, 3, 7)) {
 		t.Fatalf("missing context compaction summary in %q", out.String())
 	}
 }

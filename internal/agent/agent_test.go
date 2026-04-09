@@ -262,7 +262,7 @@ func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
 		t.Fatalf("expected compacted message count, got: %d", len(session.messages))
 	}
 	report := session.LastContextReport()
-	if report == nil || report.Stage != contextmgr.WaterlineCompacting {
+	if report == nil || !report.Changed() || report.Stage == contextmgr.WaterlineNormal {
 		t.Fatalf("expected context report after compaction, got %+v", report)
 	}
 }

@@ -1164,6 +1164,8 @@ func printContextReportStatus(out io.Writer, messages i18n.Messages, theme Theme
 		fmt.Fprintln(out, theme.Muted(messages.StatusContextCompaction(
 			report.OriginalMessages,
 			report.FinalMessages,
+			report.OriginalEstimatedRunes,
+			report.FinalEstimatedRunes,
 			report.TrimmedToolOutputs,
 			report.FoldedToolRounds,
 			report.DeduplicatedFailures,

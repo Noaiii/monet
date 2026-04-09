@@ -13,14 +13,18 @@ const (
 	defaultMaxEntryChars         = 160
 	defaultMaxLines              = 24
 	defaultMaxToolOutputRunes    = 320
+	defaultMaxContextRunesFactor = 480
 	defaultProtectedRecentWindow = 4
+	defaultMinRetainedMessages   = 4
 )
 
 type Manager struct {
-	MaxMessages        int
-	MaxEntryChars      int
-	MaxLines           int
-	MaxToolOutputRunes int
+	MaxMessages         int
+	MaxEntryChars       int
+	MaxLines            int
+	MaxToolOutputRunes  int
+	MaxContextRunes     int
+	MinRetainedMessages int
 }
 
 func New(maxMessages int) *Manager {
@@ -28,10 +32,12 @@ func New(maxMessages int) *Manager {
 		maxMessages = defaultMaxMessages
 	}
 	return &Manager{
-		MaxMessages:        maxMessages,
-		MaxEntryChars:      defaultMaxEntryChars,
-		MaxLines:           defaultMaxLines,
-		MaxToolOutputRunes: defaultMaxToolOutputRunes,
+		MaxMessages:         maxMessages,
+		MaxEntryChars:       defaultMaxEntryChars,
+		MaxLines:            defaultMaxLines,
+		MaxToolOutputRunes:  defaultMaxToolOutputRunes,
+		MaxContextRunes:     maxMessages*defaultMaxContextRunesFactor + defaultMaxLines*defaultMaxEntryChars,
+		MinRetainedMessages: defaultMinRetainedMessages,
 	}
 }
 
@@ -49,10 +55,12 @@ func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Messa
 	}
 
 	report := Report{
-		Stage:            m.waterlineStage(len(messages)),
-		OriginalMessages: len(messages),
+		OriginalMessages:       len(messages),
+		OriginalEstimatedRunes: m.estimateContextRunes(previousSummary, messages),
 	}
+	report.Stage = m.waterlineStage(report.OriginalMessages, report.OriginalEstimatedRunes)
 	if len(messages) == 0 {
+		report.FinalEstimatedRunes = report.OriginalEstimatedRunes
 		return strings.TrimSpace(previousSummary), nil, report
 	}
 
@@ -61,41 +69,44 @@ func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Messa
 	report.FoldedToolRounds = cleanedReport.FoldedToolRounds
 	report.DeduplicatedFailures = cleanedReport.DeduplicatedFailures
 	report.FinalMessages = len(cleaned)
-	if len(cleaned) <= m.MaxMessages {
+	report.FinalEstimatedRunes = m.estimateContextRunes(previousSummary, cleaned)
+	triggerStage := m.waterlineStage(report.FinalMessages, report.FinalEstimatedRunes)
+	if !m.shouldCompact(triggerStage) {
+		report.Stage = triggerStage
 		return strings.TrimSpace(previousSummary), cleaned, report
 	}
 
-	if report.Stage != WaterlineSaturated {
-		report.Stage = WaterlineCompacting
-	}
-
-	splitAt := len(cleaned) - m.MaxMessages
+	splitAt, kept := m.compactionBoundary(cleaned, triggerStage)
 	older := cleaned[:splitAt]
-	kept := cloneMessages(cleaned[splitAt:])
 
 	var lines []string
 	if summary := strings.TrimSpace(stripSummaryPrefix(previousSummary)); summary != "" {
 		lines = append(lines, strings.Split(summary, "\n")...)
 	}
 	for _, msg := range older {
-		if line := m.summarizeMessage(msg); line != "" {
+		if line := m.summarizeMessage(msg, m.summaryEntryLimit(triggerStage)); line != "" {
 			lines = append(lines, line)
 		}
 	}
 
-	if len(lines) > m.MaxLines {
-		lines = lines[len(lines)-m.MaxLines:]
+	if len(lines) > m.summaryLineLimit(triggerStage) {
+		lines = lines[len(lines)-m.summaryLineLimit(triggerStage):]
 	}
-	report.FinalMessages = len(kept)
-	report.SummaryLines = len(lines)
+	nextSummary := ""
+	if len(lines) > 0 {
+		nextSummary = "Earlier conversation summary:\n" + strings.Join(lines, "\n")
+	}
 
-	if len(lines) == 0 {
-		return "", kept, report
+	report.FinalMessages = len(kept)
+	report.FinalEstimatedRunes = m.estimateContextRunes(nextSummary, kept)
+	report.Stage = m.waterlineStage(report.FinalMessages, report.FinalEstimatedRunes)
+	if strings.TrimSpace(nextSummary) != strings.TrimSpace(previousSummary) {
+		report.SummaryLines = len(lines)
 	}
-	return "Earlier conversation summary:\n" + strings.Join(lines, "\n"), kept, report
+	return nextSummary, kept, report
 }
 
-func (m *Manager) summarizeMessage(msg llm.Message) string {
+func (m *Manager) summarizeMessage(msg llm.Message, limit int) string {
 	var content string
 
 	switch msg.Role {
@@ -117,9 +128,7 @@ func (m *Manager) summarizeMessage(msg llm.Message) string {
 	if content == "" {
 		return ""
 	}
-	if len(content) > m.MaxEntryChars {
-		content = content[:m.MaxEntryChars] + "..."
-	}
+	content = clipRunes(content, limit)
 	return fmt.Sprintf("- %s: %s", msg.Role, content)
 }
 
@@ -281,28 +290,205 @@ func clipRunes(text string, limit int) string {
 	return string(runes[:limit]) + "..."
 }
 
-func (m *Manager) waterlineStage(count int) WaterlineStage {
+func (m *Manager) waterlineStage(count int, estimatedRunes int) WaterlineStage {
+	messageStage := messageWaterlineStage(count, m.MaxMessages)
+	sizeStage := sizeWaterlineStage(estimatedRunes, m.maxContextRunes())
+	if waterlineRank(sizeStage) > waterlineRank(messageStage) {
+		return sizeStage
+	}
+	return messageStage
+}
+
+func (m *Manager) shouldCompact(stage WaterlineStage) bool {
+	return waterlineRank(stage) >= waterlineRank(WaterlineCompacting)
+}
+
+func (m *Manager) estimateContextRunes(summary string, messages []llm.Message) int {
+	total := utf8.RuneCountInString(strings.TrimSpace(summary))
+	for _, message := range messages {
+		total += estimateMessageRunes(message)
+	}
+	return total
+}
+
+func (m *Manager) compactionBoundary(messages []llm.Message, stage WaterlineStage) (int, []llm.Message) {
+	if len(messages) == 0 {
+		return 0, nil
+	}
+
+	keepCount := m.targetRetainedMessages(stage, len(messages))
+	splitAt := len(messages) - keepCount
+	if splitAt < 0 {
+		splitAt = 0
+	}
+	return splitAt, cloneMessages(messages[splitAt:])
+}
+
+func (m *Manager) targetRetainedMessages(stage WaterlineStage, total int) int {
+	if total <= 0 {
+		return 0
+	}
+
+	minKeep := m.minRetainedMessages(total)
+	maxKeep := minInt(total, m.MaxMessages)
+	if maxKeep <= 0 {
+		maxKeep = total
+	}
+
+	switch stage {
+	case WaterlineSaturated:
+		keep := maxInt(m.MaxMessages/2, minKeep)
+		if total > minKeep {
+			keep = minInt(keep, total-1)
+		}
+		return clampInt(keep, minKeep, total)
+	case WaterlineCompacting:
+		if total > maxKeep {
+			return clampInt(maxKeep, minKeep, total)
+		}
+		if total > minKeep {
+			return total - 1
+		}
+	}
+	if total < minKeep {
+		return total
+	}
+	return clampInt(maxKeep, minKeep, total)
+}
+
+func (m *Manager) summaryLineLimit(stage WaterlineStage) int {
+	switch stage {
+	case WaterlineSaturated:
+		return minInt(m.MaxLines, maxInt(8, m.MaxLines/2))
+	default:
+		return m.MaxLines
+	}
+}
+
+func (m *Manager) summaryEntryLimit(stage WaterlineStage) int {
+	switch stage {
+	case WaterlineSaturated:
+		return minInt(m.MaxEntryChars, 80)
+	case WaterlineCompacting:
+		return minInt(m.MaxEntryChars, maxInt(96, (m.MaxEntryChars*3)/4))
+	default:
+		return m.MaxEntryChars
+	}
+}
+
+func (m *Manager) maxContextRunes() int {
+	if m.MaxContextRunes > 0 {
+		return m.MaxContextRunes
+	}
+	return maxInt(
+		m.MaxMessages*defaultMaxContextRunesFactor+defaultMaxLines*defaultMaxEntryChars,
+		defaultMaxContextRunesFactor,
+	)
+}
+
+func (m *Manager) minRetainedMessages(total int) int {
+	if total <= 0 {
+		return 0
+	}
+	minKeep := m.MinRetainedMessages
+	if minKeep <= 0 {
+		minKeep = defaultMinRetainedMessages
+	}
+	if m.MaxMessages > 0 && minKeep > m.MaxMessages {
+		minKeep = m.MaxMessages
+	}
+	if minKeep > total {
+		return total
+	}
+	return minKeep
+}
+
+func messageWaterlineStage(count int, limit int) WaterlineStage {
+	if limit <= 0 {
+		return WaterlineNormal
+	}
 	switch {
-	case count > m.MaxMessages*2:
+	case count > limit*2:
 		return WaterlineSaturated
-	case count > m.MaxMessages:
+	case count > limit:
 		return WaterlineCompacting
-	case count >= warningThreshold(m.MaxMessages):
+	case count >= warningThreshold(limit):
 		return WaterlineWarning
 	default:
 		return WaterlineNormal
 	}
 }
 
-func warningThreshold(maxMessages int) int {
-	if maxMessages <= 1 {
-		return maxMessages
+func sizeWaterlineStage(estimatedRunes int, limit int) WaterlineStage {
+	if limit <= 0 {
+		return WaterlineNormal
 	}
-	threshold := (maxMessages * 4) / 5
+	switch {
+	case estimatedRunes > (limit*5)/4:
+		return WaterlineSaturated
+	case estimatedRunes > limit:
+		return WaterlineCompacting
+	case estimatedRunes >= warningThreshold(limit):
+		return WaterlineWarning
+	default:
+		return WaterlineNormal
+	}
+}
+
+func warningThreshold(limit int) int {
+	if limit <= 1 {
+		return limit
+	}
+	threshold := (limit * 4) / 5
 	if threshold < 1 {
 		return 1
 	}
 	return threshold
+}
+
+func estimateMessageRunes(message llm.Message) int {
+	total := utf8.RuneCountInString(message.Role) + utf8.RuneCountInString(message.Content) + 12
+	for _, call := range message.ToolCalls {
+		total += utf8.RuneCountInString(call.Name) + utf8.RuneCountInString(string(call.Arguments)) + 16
+	}
+	return total
+}
+
+func waterlineRank(stage WaterlineStage) int {
+	switch stage {
+	case WaterlineSaturated:
+		return 4
+	case WaterlineCompacting:
+		return 3
+	case WaterlineWarning:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func clampInt(value, lower, upper int) int {
+	if value < lower {
+		return lower
+	}
+	if value > upper {
+		return upper
+	}
+	return value
 }
 
 func cloneMessage(message llm.Message) llm.Message {

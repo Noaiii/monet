@@ -98,8 +98,8 @@ func TestCompactWithReportProducesSummaryAndStats(t *testing.T) {
 	if len(kept) != 2 {
 		t.Fatalf("unexpected kept count: %d", len(kept))
 	}
-	if report.Stage != WaterlineCompacting {
-		t.Fatalf("expected compacting stage, got %+v", report)
+	if report.Stage != WaterlineWarning {
+		t.Fatalf("expected warning stage after compaction, got %+v", report)
 	}
 	if report.OriginalMessages != 4 || report.FinalMessages != 2 {
 		t.Fatalf("unexpected compaction counts: %+v", report)
@@ -135,5 +135,58 @@ func TestCompactWithReportTrimsAndDeduplicatesStaleToolResults(t *testing.T) {
 	}
 	if !strings.HasSuffix(kept[0].Content, "...") {
 		t.Fatalf("expected clipped tool output, got %+v", kept[0])
+	}
+}
+
+func TestCompactWithReportCompactsOnEstimatedContextSize(t *testing.T) {
+	manager := New(10)
+	manager.MaxContextRunes = 280
+	manager.MinRetainedMessages = 2
+
+	summary, kept, report := manager.CompactWithReport("", []llm.Message{
+		{Role: "user", Content: strings.Repeat("A", 120)},
+		{Role: "assistant", Content: strings.Repeat("B", 120)},
+		{Role: "user", Content: strings.Repeat("C", 120)},
+	})
+
+	if summary == "" {
+		t.Fatalf("expected size-triggered compaction summary, got empty summary")
+	}
+	if len(kept) != 2 {
+		t.Fatalf("expected one message to be compacted due to size pressure, got %d", len(kept))
+	}
+	if report.OriginalMessages != 3 || report.FinalMessages != 2 {
+		t.Fatalf("unexpected message counts: %+v", report)
+	}
+	if report.OriginalEstimatedRunes <= report.FinalEstimatedRunes {
+		t.Fatalf("expected estimated runes to shrink, got %+v", report)
+	}
+}
+
+func TestCompactWithReportUsesStrongerSaturatedRetention(t *testing.T) {
+	manager := New(12)
+	manager.MaxContextRunes = 400
+	manager.MinRetainedMessages = 3
+
+	var messages []llm.Message
+	for index := 0; index < 8; index++ {
+		messages = append(messages, llm.Message{
+			Role:    "assistant",
+			Content: strings.Repeat(string(rune('a'+index)), 110),
+		})
+	}
+
+	summary, kept, report := manager.CompactWithReport("", messages)
+	if summary == "" {
+		t.Fatalf("expected saturated compaction summary, got empty summary")
+	}
+	if len(kept) != 6 {
+		t.Fatalf("expected saturated retention window to shrink to 6, got %d", len(kept))
+	}
+	if report.OriginalEstimatedRunes <= report.FinalEstimatedRunes {
+		t.Fatalf("expected estimated size to shrink, got %+v", report)
+	}
+	if report.Stage != WaterlineSaturated && report.Stage != WaterlineCompacting && report.Stage != WaterlineWarning {
+		t.Fatalf("unexpected stage: %+v", report)
 	}
 }
