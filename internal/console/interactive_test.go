@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"monet/internal/agent"
+	"monet/internal/contextmgr"
 	"monet/internal/i18n"
 	"monet/internal/llm"
 	"monet/internal/sessionstore"
@@ -269,7 +270,7 @@ func TestPrintActiveStatusShowsQueuedInputPreview(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printActiveStatus(&out, messages, Theme{}, nil, TaskSnapshot{
+	printActiveStatus(&out, messages, Theme{}, nil, nil, TaskSnapshot{
 		Active: true,
 		Phase:  "model",
 	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
@@ -289,7 +290,7 @@ func TestPrintIdleStatusShowsRecoveryHint(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printIdleStatus(&out, messages, Theme{}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+	printIdleStatus(&out, messages, Theme{}, nil, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
 		recoveryBoundary: messages.RecoveryBoundaryPrompt("修复这个错误"),
 		recoveryHint:     messages.RecoveryHintRetry(),
 	})
@@ -309,13 +310,38 @@ func TestPrintIdleStatusShowsQueuedInputPreview(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printIdleStatus(&out, messages, Theme{}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
+	printIdleStatus(&out, messages, Theme{}, nil, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{
 		queuedInput: "补充第二轮约束\n并且顺手补测试",
 	})
 
 	want := messages.StatusQueuedInput("补充第二轮约束 并且顺手补测试")
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("missing queued input preview %q in %q", want, out.String())
+	}
+}
+
+func TestPrintIdleStatusShowsContextReport(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printIdleStatus(&out, messages, Theme{}, nil, nil, &contextmgr.Report{
+		Stage:                contextmgr.WaterlineCompacting,
+		OriginalMessages:     18,
+		FinalMessages:        12,
+		SummaryLines:         7,
+		TrimmedToolOutputs:   2,
+		FoldedToolRounds:     1,
+		DeduplicatedFailures: 3,
+	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
+
+	if !strings.Contains(out.String(), messages.StatusContextWaterline("compacting")) {
+		t.Fatalf("missing context waterline in %q", out.String())
+	}
+	if !strings.Contains(out.String(), messages.StatusContextCompaction(18, 12, 2, 1, 3, 7)) {
+		t.Fatalf("missing context compaction summary in %q", out.String())
 	}
 }
 
@@ -419,7 +445,7 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 		Decisions:   []string{"日志格式选哪个？ => JSONL - 便于排查"},
 		Progress:    []string{"1. 保存 runtime checkpoint"},
 		NextStep:    "2/3 持久化运行中状态",
-	}, TaskSnapshot{
+	}, nil, TaskSnapshot{
 		Active: true,
 		Phase:  "model",
 	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
@@ -451,7 +477,7 @@ func TestPrintIdleStatusShowsTaskBriefRisk(t *testing.T) {
 	printIdleStatus(&out, messages, Theme{}, &agent.TaskBrief{
 		Objective: "修复长任务恢复问题",
 		Risks:     []string{"plan step 2/3 (持久化运行中状态): provider timeout"},
-	}, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
+	}, nil, nil, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
 
 	if !strings.Contains(out.String(), messages.StatusTaskRisk("plan step 2/3 (持久化运行中状态): provider timeout")) {
 		t.Fatalf("missing task risk in %q", out.String())

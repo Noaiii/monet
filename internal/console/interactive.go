@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"monet/internal/agent"
+	"monet/internal/contextmgr"
 	"monet/internal/i18n"
 	"monet/internal/llm"
 	"monet/internal/sessionstore"
@@ -895,7 +896,7 @@ func (s *interactiveState) handleCommand(input string, out io.Writer, theme Them
 	switch fields[0] {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
-		printIdleStatus(out, s.messages, theme, s.session.TaskBrief(), s.session.PendingPlan(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+		printIdleStatus(out, s.messages, theme, s.session.TaskBrief(), s.session.PendingPlan(), s.session.LastContextReport(), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
 			queuedInput:      s.queuedStatusInput(),
 			recoveryBoundary: s.recoveryBoundaryMessage(),
 			recoveryHint:     s.recoveryHintMessage(),
@@ -930,7 +931,7 @@ func (s *interactiveState) handleActiveCommand(input string, out io.Writer, them
 	switch strings.TrimSpace(input) {
 	case "/status":
 		workspaceSnapshot, workspaceErr := s.workspaceStatus()
-		printActiveStatus(out, s.messages, theme, s.session.TaskBrief(), snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
+		printActiveStatus(out, s.messages, theme, s.session.TaskBrief(), s.session.LastContextReport(), snapshotTracker(s.tracker), s.session.CumulativeUsage(), workspaceSnapshot, workspaceErr, statusDisplayHints{
 			queuedInput: s.queuedStatusInput(),
 		})
 		return true, false, nil
@@ -1099,11 +1100,12 @@ func printPlan(out io.Writer, messages i18n.Messages, theme Theme, plan *agent.E
 	fmt.Fprintln(out)
 }
 
-func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief, plan *agent.ExecutionPlan, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
+func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief, plan *agent.ExecutionPlan, report *contextmgr.Report, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
+	printContextReportStatus(out, messages, theme, report)
 	printTaskBriefStatus(out, messages, theme, brief)
 	if strings.TrimSpace(hints.recoveryBoundary) != "" {
 		fmt.Fprintln(out, theme.Muted(hints.recoveryBoundary))
@@ -1121,10 +1123,11 @@ func printIdleStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *
 	fmt.Fprintln(out)
 }
 
-func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
+func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief, report *contextmgr.Report, snapshot TaskSnapshot, usage llm.Usage, workspaceStatus workspace.GitStatus, workspaceErr error, hints statusDisplayHints) {
 	fmt.Fprintln(out, theme.Info(messages.StatusHeader()))
 	printStatusUsage(out, messages, theme, usage)
 	printWorkspaceStatus(out, messages, theme, workspaceStatus, workspaceErr)
+	printContextReportStatus(out, messages, theme, report)
 	printTaskBriefStatus(out, messages, theme, brief)
 	if !snapshot.Active {
 		fmt.Fprintln(out, theme.Muted(messages.NoActiveTask()))
@@ -1148,6 +1151,25 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, brief
 		fmt.Fprintln(out, theme.Info(messages.StatusQueuedInput(preview)))
 	}
 	fmt.Fprintln(out)
+}
+
+func printContextReportStatus(out io.Writer, messages i18n.Messages, theme Theme, report *contextmgr.Report) {
+	if report == nil {
+		return
+	}
+	if report.Stage != contextmgr.WaterlineNormal || report.Changed() {
+		fmt.Fprintln(out, theme.Muted(messages.StatusContextWaterline(string(report.Stage))))
+	}
+	if report.Changed() {
+		fmt.Fprintln(out, theme.Muted(messages.StatusContextCompaction(
+			report.OriginalMessages,
+			report.FinalMessages,
+			report.TrimmedToolOutputs,
+			report.FoldedToolRounds,
+			report.DeduplicatedFailures,
+			report.SummaryLines,
+		)))
+	}
 }
 
 func printTaskBriefStatus(out io.Writer, messages i18n.Messages, theme Theme, brief *agent.TaskBrief) {

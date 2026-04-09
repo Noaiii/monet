@@ -103,6 +103,8 @@ type catalog struct {
 	noActiveTask                         string
 	statusHeader                         string
 	statusUsageSummary                   func(int, int, int) string
+	statusContextWaterline               func(string) string
+	statusContextCompaction              func(int, int, int, int, int, int) string
 	statusTaskObjective                  func(string) string
 	statusTaskConstraint                 func(string) string
 	statusTaskDecision                   func(string) string
@@ -295,6 +297,18 @@ var catalogs = map[string]catalog{
 				sessionIn,
 				sessionOut,
 				sessionTotal,
+			)
+		},
+		statusContextWaterline: func(stage string) string { return "上下文水位: " + contextWaterlineLabel("zh", stage) },
+		statusContextCompaction: func(before, after, trimmed, folded, deduped, summaryLines int) string {
+			return fmt.Sprintf(
+				"最近整理: 消息 %d -> %d，裁剪工具输出 %d，折叠工具往返 %d，去重失败 %d，摘要行 %d",
+				before,
+				after,
+				trimmed,
+				folded,
+				deduped,
+				summaryLines,
 			)
 		},
 		statusTaskObjective:     func(objective string) string { return "当前任务目标: " + objective },
@@ -501,6 +515,18 @@ var catalogs = map[string]catalog{
 				sessionIn,
 				sessionOut,
 				sessionTotal,
+			)
+		},
+		statusContextWaterline: func(stage string) string { return "Context waterline: " + contextWaterlineLabel("en", stage) },
+		statusContextCompaction: func(before, after, trimmed, folded, deduped, summaryLines int) string {
+			return fmt.Sprintf(
+				"Latest cleanup: messages %d -> %d, trimmed tool outputs %d, folded tool rounds %d, deduplicated failures %d, summary lines %d",
+				before,
+				after,
+				trimmed,
+				folded,
+				deduped,
+				summaryLines,
 			)
 		},
 		statusTaskObjective:     func(objective string) string { return "Task objective: " + objective },
@@ -936,6 +962,14 @@ func (m Messages) StatusUsageSummary(sessionIn, sessionOut, sessionTotal int) st
 	return m.catalog().statusUsageSummary(sessionIn, sessionOut, sessionTotal)
 }
 
+func (m Messages) StatusContextWaterline(stage string) string {
+	return m.catalog().statusContextWaterline(normalize(stage))
+}
+
+func (m Messages) StatusContextCompaction(before, after, trimmed, folded, deduped, summaryLines int) string {
+	return m.catalog().statusContextCompaction(before, after, trimmed, folded, deduped, summaryLines)
+}
+
 func (m Messages) StatusTaskObjective(objective string) string {
 	return m.catalog().statusTaskObjective(objective)
 }
@@ -1050,6 +1084,34 @@ func (m Messages) PlanRunPrompt() string {
 
 func (m Messages) UsageSummary(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal int) string {
 	return m.catalog().usageSummary(turnIn, turnOut, turnTotal, sessionIn, sessionOut, sessionTotal)
+}
+
+func contextWaterlineLabel(language, stage string) string {
+	stage = normalize(stage)
+	switch language {
+	case "zh":
+		switch stage {
+		case "warning":
+			return "预警"
+		case "compacting":
+			return "已压缩"
+		case "saturated":
+			return "饱和"
+		default:
+			return "正常"
+		}
+	default:
+		switch stage {
+		case "warning":
+			return "warning"
+		case "compacting":
+			return "compacted"
+		case "saturated":
+			return "saturated"
+		default:
+			return "normal"
+		}
+	}
 }
 
 func normalize(language string) string {

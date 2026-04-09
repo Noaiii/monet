@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"monet/internal/agent"
+	"monet/internal/contextmgr"
 	"monet/internal/skills"
 )
 
@@ -23,6 +24,15 @@ func TestSaveRoundTrip(t *testing.T) {
 				Decisions:   []string{"日志格式选哪个？ => JSONL"},
 				Progress:    []string{"1. 保存运行中 checkpoint"},
 				NextStep:    "2/2 恢复当前任务",
+			},
+			LastContextReport: &contextmgr.Report{
+				Stage:                contextmgr.WaterlineCompacting,
+				OriginalMessages:     18,
+				FinalMessages:        12,
+				SummaryLines:         9,
+				TrimmedToolOutputs:   2,
+				FoldedToolRounds:     1,
+				DeduplicatedFailures: 3,
 			},
 			PendingPlan: &agent.ExecutionPlan{
 				Raw: "1. Inspect repo\n2. Apply fix",
@@ -71,6 +81,9 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 	if len(got.Session.TaskBrief.Decisions) != 1 || got.Session.TaskBrief.Decisions[0] != "日志格式选哪个？ => JSONL" {
 		t.Fatalf("unexpected task brief decisions: %+v", got.Session.TaskBrief)
+	}
+	if got.Session.LastContextReport == nil || got.Session.LastContextReport.FoldedToolRounds != 1 {
+		t.Fatalf("unexpected context report: %+v", got.Session.LastContextReport)
 	}
 	if got.Session.PendingPlan == nil || len(got.Session.PendingPlan.Steps) != 2 {
 		t.Fatalf("unexpected pending plan: %+v", got.Session.PendingPlan)

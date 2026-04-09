@@ -241,8 +241,11 @@
 当前策略：
 
 - 保留最近若干消息
+- 当 history 接近窗口上限时，先对陈旧消息做一轮轻量清理，避免过早进入整段 compact
+- 轻量清理当前包含：大工具输出裁剪、过时工具往返折叠、重复失败摘要去重
 - 把更早历史汇总成 `conversation_summary`
 - 额外维护结构化 `task_brief`，稳定记录目标、约束、进展、风险和下一步
+- 额外维护 `last_context_report`，记录最近一次上下文整理的水位和影响，供 `/status` 与恢复场景复用
 - 用户通过 `ask_user_input` / `ask_user_choice` 返回的关键约束会自动写入 `task_brief`
 - `ask_user_choice` 返回的已确认方案会进入 `task_brief.decisions`，供长任务后续轮次稳定复用
 - 用户通过 `/plan skip`、`/plan move` 做出的计划控制动作也会进入 `task_brief.decisions`
@@ -284,6 +287,7 @@
 - `/status` 会展示最近进展，帮助用户在长任务中快速确认最近完成了什么
 - 普通单轮任务完成后也会把最终回答摘要沉淀为最近进展，避免状态信息只偏向计划模式
 - `/status` 会优先展示 `task_brief` 中最近的阻塞风险，帮助用户判断是继续、重试还是改约束
+- `/status` 会展示 context waterline 和最近一次整理影响，帮助用户理解为什么上下文被压缩或裁剪
 - 新一轮开始前会先清掉旧的 blocker 风险，避免状态页在重试时继续显示上一次失败原因
 - `/status` 与失败提示都会显示恢复边界，明确 `/continue` 会从哪一步或哪条请求开始
 - runtime state 会额外保存 recovery preference，用于在重启后仍明确推荐 `/continue` 或 `/retry`

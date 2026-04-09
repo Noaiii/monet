@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"monet/internal/contextmgr"
 	"monet/internal/llm"
 	"monet/internal/policy"
 	"monet/internal/tools"
@@ -259,6 +260,10 @@ func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
 	}
 	if len(session.messages) != 2 {
 		t.Fatalf("expected compacted message count, got: %d", len(session.messages))
+	}
+	report := session.LastContextReport()
+	if report == nil || report.Stage != contextmgr.WaterlineCompacting {
+		t.Fatalf("expected context report after compaction, got %+v", report)
 	}
 }
 

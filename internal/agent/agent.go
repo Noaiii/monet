@@ -85,6 +85,7 @@ type Session struct {
 	systemAdditions     map[string]string
 	pendingPlan         *ExecutionPlan
 	taskBrief           *TaskBrief
+	lastContextReport   *contextmgr.Report
 	approver            policy.Approver
 	lastTurnUsage       llm.Usage
 	cumulativeUsage     llm.Usage
@@ -92,12 +93,13 @@ type Session struct {
 }
 
 type SessionState struct {
-	Messages            []llm.Message     `json:"messages"`
-	SystemAdditionOrder []string          `json:"system_addition_order"`
-	SystemAdditions     map[string]string `json:"system_additions"`
-	PendingPlan         *ExecutionPlan    `json:"pending_plan,omitempty"`
-	TaskBrief           *TaskBrief        `json:"task_brief,omitempty"`
-	CumulativeUsage     llm.Usage         `json:"cumulative_usage,omitempty"`
+	Messages            []llm.Message      `json:"messages"`
+	SystemAdditionOrder []string           `json:"system_addition_order"`
+	SystemAdditions     map[string]string  `json:"system_additions"`
+	PendingPlan         *ExecutionPlan     `json:"pending_plan,omitempty"`
+	TaskBrief           *TaskBrief         `json:"task_brief,omitempty"`
+	LastContextReport   *contextmgr.Report `json:"last_context_report,omitempty"`
+	CumulativeUsage     llm.Usage          `json:"cumulative_usage,omitempty"`
 }
 
 type Event struct {
@@ -151,6 +153,7 @@ func (a *Agent) NewSessionFromState(state SessionState) *Session {
 	session.systemAdditionOrder = append([]string(nil), state.SystemAdditionOrder...)
 	session.systemAdditions = cloneStringMap(state.SystemAdditions)
 	session.taskBrief = cloneTaskBrief(state.TaskBrief)
+	session.lastContextReport = contextmgrCloneReport(state.LastContextReport)
 	session.SetPendingPlan(state.PendingPlan)
 	session.cumulativeUsage = state.CumulativeUsage
 	if session.systemAdditions == nil {
@@ -270,6 +273,7 @@ func (s *Session) Snapshot() SessionState {
 		SystemAdditions:     cloneStringMap(s.systemAdditions),
 		PendingPlan:         cloneExecutionPlan(s.pendingPlan),
 		TaskBrief:           cloneTaskBrief(s.taskBrief),
+		LastContextReport:   contextmgrCloneReport(s.lastContextReport),
 		CumulativeUsage:     s.cumulativeUsage,
 	}
 }
@@ -332,7 +336,8 @@ func (s *Session) compactHistory() {
 		return
 	}
 
-	summary, kept := s.agent.contextManager.Compact(s.systemAdditions["conversation_summary"], s.messages)
+	summary, kept, report := s.agent.contextManager.CompactWithReport(s.systemAdditions["conversation_summary"], s.messages)
+	s.lastContextReport = contextmgrCloneReport(&report)
 	if strings.TrimSpace(summary) == "" {
 		s.ClearSystemAddition("conversation_summary")
 		s.messages = kept
@@ -369,6 +374,13 @@ func (s *Session) TaskBrief() *TaskBrief {
 		return nil
 	}
 	return cloneTaskBrief(s.taskBrief)
+}
+
+func (s *Session) LastContextReport() *contextmgr.Report {
+	if s == nil {
+		return nil
+	}
+	return contextmgrCloneReport(s.lastContextReport)
 }
 
 // SetTaskBrief replaces the session's durable task summary snapshot.
@@ -745,6 +757,14 @@ func usagePtr(usage llm.Usage) *llm.Usage {
 		return nil
 	}
 	copy := usage
+	return &copy
+}
+
+func contextmgrCloneReport(report *contextmgr.Report) *contextmgr.Report {
+	if report == nil {
+		return nil
+	}
+	copy := *report
 	return &copy
 }
 

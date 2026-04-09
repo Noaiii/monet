@@ -417,7 +417,7 @@
 
 ### Iteration C11：上下文水位线与轻量压缩
 
-状态：规划中
+状态：进行中
 
 交付物：
 
@@ -425,6 +425,19 @@
 - 在完整 history compact 前增加轻量清理：大工具输出裁剪、过时工具往返折叠、重复失败摘要去重
 - compact 后保留对用户仍有判断价值的长期记忆，而不是只保留聊天摘要
 - `/status` 展示最近一次 compact 的结果与影响，降低“为什么上下文突然变了”的不透明感
+
+已交付：
+
+- 已基于消息窗口引入会话级 context waterline，当前支持 `normal / warning / compacting / saturated` 四档
+- 已在完整 `conversation_summary` compact 前增加保守的轻量清理：只处理陈旧消息，包含大工具输出裁剪、过时工具往返折叠、重复失败摘要去重
+- 已把最近一次上下文整理结果沉淀为 `last_context_report`，随 session snapshot 持久化
+- 已让 `/status` 展示上下文水位和最近一次整理影响，降低长任务中“上下文为何变了”的不透明感
+
+待补充：
+
+- 结合更真实的 token/字符估算，让水位线不只依赖消息条数
+- 在“饱和”阶段增加更明确的增长抑制策略，而不是只做状态提示
+- 进一步增强 compact 后的长期记忆保留策略，补足除 `task_brief` 之外的稳定事实抽取
 
 ### Iteration C12：`sub-agent` 委托执行基础设施
 
