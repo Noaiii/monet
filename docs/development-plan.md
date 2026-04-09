@@ -400,7 +400,7 @@
 
 ### Iteration C10：Prompt 分层与缓存边界
 
-状态：规划中
+状态：进行中
 
 交付物：
 
@@ -408,6 +408,12 @@
 - 为 cache-break 内容引入显式标记与注释约束，避免后续改动无意破坏缓存
 - 区分 task brief / skills / workspace 运行态信息的缓存层级，而不是统一拼接
 - 为 prompt 分层增加 token 对比与命中率观测，验证收益而不是只做结构优化
+
+已交付：
+
+- 已把基础 system prompt 拆分为稳定指令段、会话级可复用段、逐轮运行态段
+- 已按 key 约定区分 `conversation_summary` / `skills` 这类 memoized 内容与 `task brief` / `turn:*` 这类 volatile 内容
+- 已在 prompt 中加入显式 section 边界与稳定性说明，降低后续改动误伤缓存边界的概率
 
 ### Iteration C11：上下文水位线与轻量压缩
 

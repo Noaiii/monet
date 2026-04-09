@@ -122,6 +122,19 @@ type EventSink interface {
 	WriteEvent(Event) error
 }
 
+type promptLayer int
+
+const (
+	promptLayerMemoized promptLayer = iota + 1
+	promptLayerVolatile
+)
+
+type promptSection struct {
+	Title string
+	Note  string
+	Body  string
+}
+
 func (a *Agent) NewSession() *Session {
 	return &Session{
 		agent:               a,
@@ -267,20 +280,41 @@ func (s *Session) systemPrompt() string {
 		return base
 	}
 
-	var additions []string
-	if rendered := renderTaskBrief(s.taskBrief); rendered != "" {
-		additions = append(additions, rendered)
-	}
+	var memoizedAdditions []string
+	var volatileAdditions []string
 	for _, key := range s.systemAdditionOrder {
 		addition, ok := s.systemAdditions[key]
 		if ok && strings.TrimSpace(addition) != "" {
-			additions = append(additions, addition)
+			switch promptLayerForSystemAddition(key) {
+			case promptLayerMemoized:
+				memoizedAdditions = append(memoizedAdditions, addition)
+			case promptLayerVolatile:
+				volatileAdditions = append(volatileAdditions, addition)
+			}
 		}
 	}
-	if len(additions) == 0 {
+
+	if rendered := renderTaskBrief(s.taskBrief); rendered != "" {
+		volatileAdditions = append([]string{rendered}, volatileAdditions...)
+	}
+
+	if len(memoizedAdditions) == 0 && len(volatileAdditions) == 0 {
 		return base
 	}
-	return base + "\n\n" + strings.Join(additions, "\n\n")
+
+	return strings.Join(filterNonEmptyStrings(
+		base,
+		renderPromptSection(promptSection{
+			Title: "Session memory and reusable context",
+			Note:  "This section changes infrequently across turns. Reuse it when still valid to preserve prompt-cache efficiency.",
+			Body:  strings.Join(memoizedAdditions, "\n\n"),
+		}),
+		renderPromptSection(promptSection{
+			Title: "Current task and volatile runtime context",
+			Note:  "This section can change every turn. Prefer it over stale summaries when they conflict.",
+			Body:  strings.Join(volatileAdditions, "\n\n"),
+		}),
+	), "\n\n")
 }
 
 func (s *Session) removeSystemAdditionKey(target string) {
@@ -722,7 +756,7 @@ func (a *Agent) newApprover() policy.Approver {
 }
 
 func (a *Agent) systemPrompt() string {
-	base := fmt.Sprintf(
+	body := fmt.Sprintf(
 		"You are Monet, a local coding agent operating inside workspace root %q.\n"+
 			"Use tools when necessary. Prefer inspecting files before editing them.\n"+
 			"Use apply_patch for code changes and keep each hunk small with enough context to be unique.\n"+
@@ -734,10 +768,14 @@ func (a *Agent) systemPrompt() string {
 			"When you have enough information, answer the user directly.",
 		a.rootDir,
 	)
-	if a.outputLanguageInstruction == "" {
-		return base
+	if a.outputLanguageInstruction != "" {
+		body += "\n" + a.outputLanguageInstruction
 	}
-	return base + "\n" + a.outputLanguageInstruction
+	return renderPromptSection(promptSection{
+		Title: "Stable operating instructions",
+		Note:  "This section should change rarely. Keep it stable unless Monet's global behavior changes.",
+		Body:  body,
+	})
 }
 
 func renderTaskBrief(brief *TaskBrief) string {
@@ -791,6 +829,50 @@ func cloneStringMap(in map[string]string) map[string]string {
 		out[key] = value
 	}
 	return out
+}
+
+func promptLayerForSystemAddition(key string) promptLayer {
+	key = strings.TrimSpace(strings.ToLower(key))
+	switch {
+	case strings.HasPrefix(key, "memoized:"), strings.HasPrefix(key, "session:"):
+		return promptLayerMemoized
+	case strings.HasPrefix(key, "volatile:"), strings.HasPrefix(key, "turn:"):
+		return promptLayerVolatile
+	}
+
+	switch key {
+	case "conversation_summary", "skills":
+		return promptLayerMemoized
+	default:
+		return promptLayerVolatile
+	}
+}
+
+func renderPromptSection(section promptSection) string {
+	body := strings.TrimSpace(section.Body)
+	if body == "" {
+		return ""
+	}
+
+	var parts []string
+	if title := strings.TrimSpace(section.Title); title != "" {
+		parts = append(parts, "## "+title)
+	}
+	if note := strings.TrimSpace(section.Note); note != "" {
+		parts = append(parts, note)
+	}
+	parts = append(parts, body)
+	return strings.Join(parts, "\n")
+}
+
+func filterNonEmptyStrings(parts ...string) []string {
+	filtered := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			filtered = append(filtered, trimmed)
+		}
+	}
+	return filtered
 }
 
 func (s *Session) recordEvent(event Event) {

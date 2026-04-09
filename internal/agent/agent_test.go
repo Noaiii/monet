@@ -82,6 +82,54 @@ func TestSessionSystemAdditionIsIncluded(t *testing.T) {
 	}
 }
 
+func TestSessionSystemPromptSeparatesMemoizedAndVolatileSections(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "ok"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+	})
+
+	session := runner.NewSession()
+	session.SetSystemAddition("skills", "## Skill: backend-review\nUse it when relevant.")
+	session.SetSystemAddition("conversation_summary", "Earlier conversation summary:\n- inspected repo")
+	session.SetSystemAddition("turn:workspace_status", "Workspace note: branch main with dirty files.")
+	session.PrimeTaskBrief("修复输入协调问题")
+
+	if _, err := session.RunTurn(context.Background(), "修复输入协调问题"); err != nil {
+		t.Fatalf("run turn: %v", err)
+	}
+
+	got := client.requests[0].SystemPrompt
+	for _, want := range []string{
+		"## Stable operating instructions",
+		"## Session memory and reusable context",
+		"## Current task and volatile runtime context",
+		"## Skill: backend-review",
+		"Earlier conversation summary:",
+		"Active task brief:",
+		"Workspace note: branch main with dirty files.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in system prompt: %s", want, got)
+		}
+	}
+
+	memoizedIndex := strings.Index(got, "## Session memory and reusable context")
+	volatileIndex := strings.Index(got, "## Current task and volatile runtime context")
+	if memoizedIndex < 0 || volatileIndex < 0 || memoizedIndex >= volatileIndex {
+		t.Fatalf("expected memoized section before volatile section, got: %s", got)
+	}
+	if strings.Index(got, "Active task brief:") < volatileIndex {
+		t.Fatalf("expected task brief in volatile section, got: %s", got)
+	}
+}
+
 func TestSessionApprovalDenialPreventsToolExecution(t *testing.T) {
 	client := &fakeClient{
 		responses: []llm.Response{
@@ -224,6 +272,24 @@ func TestSystemPromptIncludesLanguageInstruction(t *testing.T) {
 
 	if got := runner.systemPrompt(); !strings.Contains(got, "Respond in Simplified Chinese.") {
 		t.Fatalf("missing language instruction: %s", got)
+	}
+}
+
+func TestPromptLayerForSystemAddition(t *testing.T) {
+	tests := map[string]promptLayer{
+		"skills":                promptLayerMemoized,
+		"conversation_summary":  promptLayerMemoized,
+		"memoized:workspace":    promptLayerMemoized,
+		"session:shared_notes":  promptLayerMemoized,
+		"turn:workspace_status": promptLayerVolatile,
+		"volatile:approval":     promptLayerVolatile,
+		"workspace_status":      promptLayerVolatile,
+	}
+
+	for key, want := range tests {
+		if got := promptLayerForSystemAddition(key); got != want {
+			t.Fatalf("unexpected layer for %q: got=%v want=%v", key, got, want)
+		}
 	}
 }
 
