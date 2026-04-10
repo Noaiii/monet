@@ -141,6 +141,7 @@
 - 保存 session 状态
 - 组织系统提示和消息历史
 - 驱动 LLM -> tool -> LLM 的循环
+- 在需要时把低风险子任务委托给隔离的只读 sub-agent
 - 发出结构化事件
 - 聚合每轮任务的 usage 和执行状态
 
@@ -149,6 +150,13 @@
 - `Agent`：进程级可复用运行时
 - `Session`：会话级状态，保存消息、system additions、approver
 - `Event`：对日志和终端 UI 的统一事件模型
+
+当前委托策略：
+
+- 通过虚拟工具 `delegate_read_only` 触发只读型子任务
+- 子 Agent 默认隔离消息、计划、`task_brief` 和审批状态
+- 当前只显式共享 `skills` 与 `session:*` 级 memoized additions
+- 子 Agent 结果以摘要形式回到父任务，不直接暴露中间工具往返
 
 ### 5.3 LLM Provider 适配层
 
@@ -185,6 +193,7 @@
 - Git：`git_status`、`git_diff`、`git_prepare_pr`、`git_add`、`git_commit`
 - Skill 资源：`list_skill_resources`、`read_skill_resource`
 - 用户交互：`ask_user_choice`、`ask_user_input`
+- 虚拟委托：`delegate_read_only`（由 agent runtime 内部处理，不直接落在 `internal/tools`）
 
 ### 5.5 Policy 层
 

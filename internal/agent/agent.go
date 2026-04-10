@@ -40,13 +40,14 @@ type Agent struct {
 
 func New(cfg Config) *Agent {
 	toolMap := make(map[string]tools.Tool, len(cfg.Tools))
-	toolDefs := make([]llm.ToolDef, 0, len(cfg.Tools))
+	toolDefs := make([]llm.ToolDef, 0, len(cfg.Tools)+1)
 
 	for _, tool := range cfg.Tools {
 		def := tool.Definition()
 		toolMap[def.Name] = tool
 		toolDefs = append(toolDefs, def)
 	}
+	toolDefs = append(toolDefs, readOnlyDelegateToolDef)
 
 	maxSteps := cfg.MaxSteps
 	if maxSteps <= 0 {
@@ -130,6 +131,27 @@ const (
 	promptLayerMemoized promptLayer = iota + 1
 	promptLayerVolatile
 )
+
+const readOnlyDelegateToolName = "delegate_read_only"
+
+var readOnlyDelegateToolDef = llm.ToolDef{
+	Name:        readOnlyDelegateToolName,
+	Description: "Delegate a low-risk read-only subtask for repository exploration, summarization, or option comparison. Do not use it for edits, shell writes, or any action that changes the workspace.",
+	JSONSchema: map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"task": map[string]any{
+				"type":        "string",
+				"description": "The read-only subtask the delegated agent should complete.",
+			},
+			"deliverable": map[string]any{
+				"type":        "string",
+				"description": "Optional hint describing the concise output format the parent agent needs.",
+			},
+		},
+		"required": []string{"task"},
+	},
+}
 
 type promptSection struct {
 	Title string
@@ -662,7 +684,6 @@ func (s *Session) streamModelResponse(ctx context.Context, client llm.StreamingC
 }
 
 func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
-	tool, ok := s.agent.tools[call.Name]
 	args := call.Arguments
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
@@ -676,6 +697,34 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 		ToolArgs:   append(json.RawMessage(nil), args...),
 	})
 
+	if call.Name == readOnlyDelegateToolName {
+		out, err := s.executeReadOnlyDelegate(ctx, args)
+		if err != nil {
+			s.recordEvent(Event{
+				Type:       "tool_result",
+				Turn:       s.turn,
+				ToolName:   call.Name,
+				ToolCallID: call.ID,
+				Content:    out,
+				Error:      err.Error(),
+			})
+			if strings.TrimSpace(out) != "" {
+				return "ERROR: " + err.Error() + "\n" + out
+			}
+			return "ERROR: " + err.Error()
+		}
+
+		s.recordEvent(Event{
+			Type:       "tool_result",
+			Turn:       s.turn,
+			ToolName:   call.Name,
+			ToolCallID: call.ID,
+			Content:    out,
+		})
+		return out
+	}
+
+	tool, ok := s.agent.tools[call.Name]
 	if !ok {
 		s.recordEvent(Event{
 			Type:       "tool_result",
@@ -760,6 +809,40 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 	return out
 }
 
+type readOnlyDelegateRequest struct {
+	Task        string `json:"task"`
+	Deliverable string `json:"deliverable,omitempty"`
+}
+
+func (s *Session) executeReadOnlyDelegate(ctx context.Context, args json.RawMessage) (string, error) {
+	var request readOnlyDelegateRequest
+	if err := json.Unmarshal(args, &request); err != nil {
+		return "", fmt.Errorf("decode args: %w", err)
+	}
+	request.Task = strings.TrimSpace(request.Task)
+	request.Deliverable = strings.TrimSpace(request.Deliverable)
+	if request.Task == "" {
+		return "", fmt.Errorf("task is required")
+	}
+
+	childAgent := s.agent.newReadOnlyDelegateAgent()
+	childSession := childAgent.NewSession()
+	for _, key := range s.systemAdditionOrder {
+		addition := strings.TrimSpace(s.systemAdditions[key])
+		if addition == "" || !shouldShareAdditionWithReadOnlyDelegate(key) {
+			continue
+		}
+		childSession.SetSystemAddition(key, addition)
+	}
+	childSession.SetSystemAddition("volatile:delegate_contract", renderReadOnlyDelegateContract(request))
+
+	result, err := childSession.RunTurn(ctx, request.Task)
+	if err != nil {
+		return "", fmt.Errorf("read-only delegate failed: %w", err)
+	}
+	return renderReadOnlyDelegateResult(request, result), nil
+}
+
 func usagePtr(usage llm.Usage) *llm.Usage {
 	if usage.IsZero() {
 		return nil
@@ -783,6 +866,95 @@ func (a *Agent) newApprover() policy.Approver {
 	return a.approverFactory()
 }
 
+func (a *Agent) newReadOnlyDelegateAgent() *Agent {
+	subTools := make(map[string]tools.Tool)
+	subDefs := make([]llm.ToolDef, 0, len(readOnlyDelegateToolNames))
+	for _, name := range readOnlyDelegateToolNames {
+		tool, ok := a.tools[name]
+		if !ok {
+			continue
+		}
+		subTools[name] = tool
+		subDefs = append(subDefs, tool.Definition())
+	}
+
+	contextManager := contextmgr.New(0)
+	if a.contextManager != nil {
+		// Copy the existing thresholds so delegated read-only work stays bounded
+		// by the same compaction budget, while keeping history isolated.
+		copy := *a.contextManager
+		contextManager = &copy
+	}
+
+	return &Agent{
+		rootDir:                   a.rootDir,
+		maxSteps:                  clampMaxSteps(a.maxSteps, 4),
+		contextManager:            contextManager,
+		outputLanguageInstruction: a.outputLanguageInstruction,
+		enableStreaming:           false,
+		client:                    a.client,
+		tools:                     subTools,
+		toolDefs:                  subDefs,
+	}
+}
+
+func shouldShareAdditionWithReadOnlyDelegate(key string) bool {
+	key = strings.TrimSpace(strings.ToLower(key))
+	switch {
+	case key == "skills":
+		return true
+	case strings.HasPrefix(key, "session:"):
+		return true
+	default:
+		return false
+	}
+}
+
+func renderReadOnlyDelegateContract(request readOnlyDelegateRequest) string {
+	lines := []string{
+		"Delegated subtask contract:",
+		"- You are a read-only sub-agent. Use only inspection, comparison, and summarization tools.",
+		"- Do not request file edits, shell writes, Git writes, or direct user prompts.",
+		"- If the task would require a write or user clarification, explain the blocker briefly and stop.",
+		"- Return a concise report that the parent agent can act on directly.",
+	}
+	if request.Deliverable != "" {
+		lines = append(lines, "Preferred deliverable: "+request.Deliverable)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderReadOnlyDelegateResult(request readOnlyDelegateRequest, result string) string {
+	lines := []string{
+		"Sub-agent summary:",
+		strings.TrimSpace(result),
+	}
+	if request.Deliverable != "" {
+		lines = append(lines, "Requested deliverable: "+request.Deliverable)
+	}
+	return strings.Join(filterNonEmptyStrings(lines...), "\n")
+}
+
+func clampMaxSteps(current int, cap int) int {
+	if current <= 0 {
+		current = 8
+	}
+	if cap > 0 && current > cap {
+		return cap
+	}
+	return current
+}
+
+var readOnlyDelegateToolNames = []string{
+	"list_files",
+	"read_file",
+	"search_text",
+	"list_skill_resources",
+	"read_skill_resource",
+	"git_status",
+	"git_diff",
+}
+
 func (a *Agent) systemPrompt() string {
 	body := fmt.Sprintf(
 		"You are Monet, a local coding agent operating inside workspace root %q.\n"+
@@ -793,6 +965,7 @@ func (a *Agent) systemPrompt() string {
 			"Only reference paths inside the workspace root. Keep edits minimal and focused.\n"+
 			"If a missing requirement or constraint blocks progress and the user should clarify in free text, use ask_user_input instead of guessing or failing.\n"+
 			"If the task has multiple high-impact options and the user should decide, use ask_user_choice instead of guessing.\n"+
+			"For low-risk exploration or summarization subtasks, prefer delegate_read_only instead of polluting the main conversation with exploratory tool chatter.\n"+
 			"When you have enough information, answer the user directly.",
 		a.rootDir,
 	)

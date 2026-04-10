@@ -348,6 +348,9 @@ func TestSystemPromptMentionsClarificationTooling(t *testing.T) {
 	if !strings.Contains(got, "ask_user_choice") {
 		t.Fatalf("missing ask_user_choice guidance: %s", got)
 	}
+	if !strings.Contains(got, "delegate_read_only") {
+		t.Fatalf("missing delegate_read_only guidance: %s", got)
+	}
 }
 
 func TestSessionSnapshotCanBeRestored(t *testing.T) {
@@ -658,6 +661,75 @@ func TestSessionSnapshotRestoresPendingPlan(t *testing.T) {
 	}
 }
 
+func TestSessionDelegatesReadOnlySubtaskThroughIsolatedAgent(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:   "delegate-1",
+						Name: readOnlyDelegateToolName,
+						Arguments: json.RawMessage(`{
+							"task":"先只读检查仓库结构并总结",
+							"deliverable":"给父任务一个简短总结"
+						}`),
+					},
+				},
+			},
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:        "list-1",
+						Name:      "list_files",
+						Arguments: json.RawMessage(`{"path":".","max_depth":1}`),
+					},
+				},
+			},
+			{Content: "仓库里主要有 cmd/ 和 internal/ 两个目录。"},
+			{Content: "done"},
+		},
+	}
+	listTool := &fakeTool{name: "list_files"}
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+		Tools:    []tools.Tool{listTool, &fakeTool{name: "apply_patch"}},
+	})
+
+	result, err := runner.Run(context.Background(), "检查仓库")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if result != "done" {
+		t.Fatalf("unexpected final result: %q", result)
+	}
+	if !listTool.called {
+		t.Fatal("expected delegated child agent to call list_files")
+	}
+	if len(client.requests) != 4 {
+		t.Fatalf("unexpected request count: %d", len(client.requests))
+	}
+
+	childReq := client.requests[1]
+	if !strings.Contains(childReq.SystemPrompt, "Delegated subtask contract:") {
+		t.Fatalf("expected delegated contract in child prompt, got: %s", childReq.SystemPrompt)
+	}
+	if hasToolDefNamed(childReq.Tools, readOnlyDelegateToolName) {
+		t.Fatalf("child request should not expose recursive delegate tool: %+v", childReq.Tools)
+	}
+	if hasToolDefNamed(childReq.Tools, "apply_patch") {
+		t.Fatalf("child request should not expose mutating tool: %+v", childReq.Tools)
+	}
+
+	parentFollowup := client.requests[3]
+	lastMessage := parentFollowup.Messages[len(parentFollowup.Messages)-1].Content
+	if !strings.Contains(lastMessage, "Sub-agent summary:") {
+		t.Fatalf("expected parent to receive sub-agent summary, got: %q", lastMessage)
+	}
+}
+
 type fakeClient struct {
 	responses []llm.Response
 	requests  []llm.Request
@@ -749,4 +821,13 @@ type fakeEventSink struct {
 func (s *fakeEventSink) WriteEvent(event Event) error {
 	s.events = append(s.events, event)
 	return nil
+}
+
+func hasToolDefNamed(defs []llm.ToolDef, name string) bool {
+	for _, def := range defs {
+		if def.Name == name {
+			return true
+		}
+	}
+	return false
 }
