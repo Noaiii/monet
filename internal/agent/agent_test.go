@@ -267,6 +267,42 @@ func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
 	}
 }
 
+func TestSessionCompactionPromotesStableFactsIntoMemoizedPrompt(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{Content: "收到，会保持中文输出。"},
+			{Content: "继续处理。"},
+			{Content: "done"},
+		},
+	}
+
+	runner := New(Config{
+		RootDir:            ".",
+		MaxSteps:           4,
+		MaxHistoryMessages: 2,
+		Client:             client,
+	})
+
+	session := runner.NewSession()
+	if _, err := session.RunTurn(context.Background(), "用中文"); err != nil {
+		t.Fatalf("turn one: %v", err)
+	}
+	if _, err := session.RunTurn(context.Background(), "继续实现"); err != nil {
+		t.Fatalf("turn two: %v", err)
+	}
+	if _, err := session.RunTurn(context.Background(), "再继续"); err != nil {
+		t.Fatalf("turn three: %v", err)
+	}
+
+	got := client.requests[2].SystemPrompt
+	if !strings.Contains(got, "Stable session facts:") {
+		t.Fatalf("expected stable facts in system prompt, got: %s", got)
+	}
+	if !strings.Contains(got, "Prefer Simplified Chinese for user-facing output.") {
+		t.Fatalf("expected language stable fact in system prompt, got: %s", got)
+	}
+}
+
 func TestSystemPromptIncludesLanguageInstruction(t *testing.T) {
 	runner := New(Config{
 		RootDir:                   ".",

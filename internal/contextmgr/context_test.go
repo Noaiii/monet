@@ -190,3 +190,45 @@ func TestCompactWithReportUsesStrongerSaturatedRetention(t *testing.T) {
 		t.Fatalf("unexpected stage: %+v", report)
 	}
 }
+
+func TestCompactWithArtifactsExtractsStableFacts(t *testing.T) {
+	manager := New(2)
+	summary, stableFacts, kept, report := manager.CompactWithArtifacts("", "", []llm.Message{
+		{Role: "user", Content: "以后 git 提交都不用我确认"},
+		{Role: "assistant", Content: "收到"},
+		{Role: "user", Content: "用中文"},
+		{Role: "assistant", Content: "好的"},
+	})
+
+	if !strings.Contains(summary, "user: 以后 git 提交都不用我确认") {
+		t.Fatalf("expected compacted summary, got %q", summary)
+	}
+	if !strings.Contains(stableFacts, "Git and repository actions do not require user confirmation.") {
+		t.Fatalf("expected git confirmation preference in stable facts, got %q", stableFacts)
+	}
+	if len(kept) != 2 {
+		t.Fatalf("expected recent messages to remain, got %d", len(kept))
+	}
+	if !report.Changed() {
+		t.Fatalf("expected compaction report to indicate change, got %+v", report)
+	}
+}
+
+func TestCompactWithArtifactsCarriesPreviousStableFacts(t *testing.T) {
+	manager := New(1)
+	_, stableFacts, _, _ := manager.CompactWithArtifacts(
+		"",
+		"Stable session facts:\n- Prefer a simple and reliable user experience.",
+		[]llm.Message{
+			{Role: "user", Content: "需要支持skill"},
+			{Role: "assistant", Content: "收到"},
+		},
+	)
+
+	if !strings.Contains(stableFacts, "Prefer a simple and reliable user experience.") {
+		t.Fatalf("missing previous stable fact in %q", stableFacts)
+	}
+	if !strings.Contains(stableFacts, "The agent should support local skills.") {
+		t.Fatalf("missing new stable fact in %q", stableFacts)
+	}
+}

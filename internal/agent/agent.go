@@ -336,15 +336,23 @@ func (s *Session) compactHistory() {
 		return
 	}
 
-	summary, kept, report := s.agent.contextManager.CompactWithReport(s.systemAdditions["conversation_summary"], s.messages)
+	summary, stableFacts, kept, report := s.agent.contextManager.CompactWithArtifacts(
+		s.systemAdditions["conversation_summary"],
+		s.systemAdditions["session:stable_facts"],
+		s.messages,
+	)
 	s.lastContextReport = contextmgrCloneReport(&report)
 	if strings.TrimSpace(summary) == "" {
 		s.ClearSystemAddition("conversation_summary")
-		s.messages = kept
-		return
+	} else {
+		s.SetSystemAddition("conversation_summary", summary)
+	}
+	if strings.TrimSpace(stableFacts) == "" {
+		s.ClearSystemAddition("session:stable_facts")
+	} else {
+		s.SetSystemAddition("session:stable_facts", stableFacts)
 	}
 
-	s.SetSystemAddition("conversation_summary", summary)
 	s.messages = kept
 }
 

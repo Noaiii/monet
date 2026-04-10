@@ -16,6 +16,9 @@ const (
 	defaultMaxContextRunesFactor = 480
 	defaultProtectedRecentWindow = 4
 	defaultMinRetainedMessages   = 4
+	stableFactsPrefix            = "Stable session facts:\n"
+	maxStableFacts               = 8
+	maxStableFactRunes           = 160
 )
 
 type Manager struct {
@@ -46,10 +49,10 @@ func (m *Manager) Compact(previousSummary string, messages []llm.Message) (strin
 	return summary, kept
 }
 
-// CompactWithReport applies a light cleanup pass before the existing summary
-// compaction. The cleanup keeps recent messages intact while trimming stale
-// tool noise so long-running sessions stay more stable.
-func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Message) (string, []llm.Message, Report) {
+// CompactWithArtifacts performs history cleanup and returns both the compacted
+// chat summary and a conservative set of durable session facts distilled from
+// messages that are about to fall out of the prompt window.
+func (m *Manager) CompactWithArtifacts(previousSummary string, previousFacts string, messages []llm.Message) (string, string, []llm.Message, Report) {
 	if m == nil {
 		m = New(0)
 	}
@@ -61,7 +64,7 @@ func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Messa
 	report.Stage = m.waterlineStage(report.OriginalMessages, report.OriginalEstimatedRunes)
 	if len(messages) == 0 {
 		report.FinalEstimatedRunes = report.OriginalEstimatedRunes
-		return strings.TrimSpace(previousSummary), nil, report
+		return strings.TrimSpace(previousSummary), strings.TrimSpace(previousFacts), nil, report
 	}
 
 	cleaned, cleanedReport := m.lightCompact(messages)
@@ -73,7 +76,7 @@ func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Messa
 	triggerStage := m.waterlineStage(report.FinalMessages, report.FinalEstimatedRunes)
 	if !m.shouldCompact(triggerStage) {
 		report.Stage = triggerStage
-		return strings.TrimSpace(previousSummary), cleaned, report
+		return strings.TrimSpace(previousSummary), strings.TrimSpace(previousFacts), cleaned, report
 	}
 
 	splitAt, kept := m.compactionBoundary(cleaned, triggerStage)
@@ -97,13 +100,22 @@ func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Messa
 		nextSummary = "Earlier conversation summary:\n" + strings.Join(lines, "\n")
 	}
 
+	nextFacts := m.mergeStableFacts(previousFacts, older)
 	report.FinalMessages = len(kept)
 	report.FinalEstimatedRunes = m.estimateContextRunes(nextSummary, kept)
 	report.Stage = m.waterlineStage(report.FinalMessages, report.FinalEstimatedRunes)
 	if strings.TrimSpace(nextSummary) != strings.TrimSpace(previousSummary) {
 		report.SummaryLines = len(lines)
 	}
-	return nextSummary, kept, report
+	return nextSummary, nextFacts, kept, report
+}
+
+// CompactWithReport applies a light cleanup pass before the existing summary
+// compaction. The cleanup keeps recent messages intact while trimming stale
+// tool noise so long-running sessions stay more stable.
+func (m *Manager) CompactWithReport(previousSummary string, messages []llm.Message) (string, []llm.Message, Report) {
+	summary, _, kept, report := m.CompactWithArtifacts(previousSummary, "", messages)
+	return summary, kept, report
 }
 
 func (m *Manager) summarizeMessage(msg llm.Message, limit int) string {
@@ -276,6 +288,129 @@ func normalizeFailureMessage(content string) string {
 		return ""
 	}
 	return strings.TrimSpace(strings.TrimPrefix(content, "ERROR:"))
+}
+
+func (m *Manager) mergeStableFacts(previousFacts string, older []llm.Message) string {
+	facts := parseStableFacts(previousFacts)
+	for _, message := range older {
+		if fact := extractStableFact(message); fact != "" {
+			facts = appendStableFact(facts, fact)
+		}
+	}
+	if len(facts) == 0 {
+		return ""
+	}
+
+	lines := make([]string, 0, len(facts))
+	for _, fact := range facts {
+		lines = append(lines, "- "+clipRunes(fact, maxStableFactRunes))
+	}
+	return stableFactsPrefix + strings.Join(lines, "\n")
+}
+
+func parseStableFacts(previousFacts string) []string {
+	previousFacts = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(previousFacts), stableFactsPrefix))
+	if previousFacts == "" {
+		return nil
+	}
+
+	var facts []string
+	for _, line := range strings.Split(previousFacts, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
+		if line == "" {
+			continue
+		}
+		facts = appendStableFact(facts, line)
+	}
+	return facts
+}
+
+func appendStableFact(items []string, fact string) []string {
+	fact = normalize(fact)
+	if fact == "" {
+		return items
+	}
+
+	normalized := strings.ToLower(fact)
+	for _, existing := range items {
+		if strings.ToLower(existing) == normalized {
+			return items
+		}
+	}
+
+	items = append(items, fact)
+	if len(items) > maxStableFacts {
+		items = items[len(items)-maxStableFacts:]
+	}
+	return items
+}
+
+func extractStableFact(message llm.Message) string {
+	if message.Role != "user" {
+		return ""
+	}
+
+	content := normalize(message.Content)
+	if content == "" || looksTransientControlMessage(content) {
+		return ""
+	}
+
+	lower := strings.ToLower(content)
+	switch {
+	case strings.Contains(content, "用中文"), strings.Contains(lower, "respond in chinese"), strings.Contains(lower, "use chinese"):
+		return "Prefer Simplified Chinese for user-facing output."
+	case strings.Contains(content, "中文和英文"), strings.Contains(content, "中英文"), strings.Contains(content, "多语言"), strings.Contains(lower, "chinese and english"), strings.Contains(lower, "bilingual"), strings.Contains(lower, "multi-language"):
+		return "System output should support both Chinese and English."
+	case containsAny(content, "不用我确认", "不需要我确认", "不用确认", "git 相关操作不用我确认", "git提交不用我确认") || strings.Contains(lower, "don't ask for confirmation") || strings.Contains(lower, "no confirmation needed"):
+		if containsAny(content, "git", "提交", "代码库", "仓库") || strings.Contains(lower, "git") || strings.Contains(lower, "repo") || strings.Contains(lower, "repository") {
+			return "Git and repository actions do not require user confirmation."
+		}
+		return "Avoid unnecessary user confirmations for routine workspace actions."
+	case containsAny(content, "简单可信赖", "简单 可信赖", "简单、可信赖", "简单可信", "用户体验好") || (strings.Contains(lower, "simple") && strings.Contains(lower, "reliable")):
+		return "Prefer a simple and reliable user experience."
+	case containsAny(content, "代码规范", "软件工程规范", "关键注释", "测试", "代码质量") || (strings.Contains(lower, "code style") || strings.Contains(lower, "engineering convention") || strings.Contains(lower, "tests")):
+		return "Follow Go and software engineering conventions, with key comments and tests."
+	case containsAny(content, "支持skill", "支持 skill", "需要支持skill", "需要支持 skill") || strings.Contains(lower, "support skill"):
+		return "The agent should support local skills."
+	case containsAny(content, "计划模式") || strings.Contains(lower, "plan mode"):
+		return "The agent should support a plan mode for complex tasks."
+	case containsAny(content, "支持交互式", "交互式", "命令管道", "走命令管道") || (strings.Contains(lower, "interactive") && strings.Contains(lower, "pipe")):
+		return "Default to interactive mode and also support piped or non-interactive execution."
+	case containsAny(content, "等待模型响应的时候，需要用户可以输入", "等待模型响应的时候", "还能处理用户输入", "任务过程中，还能处理用户输入") || (strings.Contains(lower, "user can still type") || strings.Contains(lower, "input while")):
+		return "Interactive input should remain available while a task is running."
+	case containsAny(content, "执行中的动画", "任务的时候，加个执行中的动画", "动画") || (strings.Contains(lower, "in-progress animation") || strings.Contains(lower, "progress animation")):
+		return "Long-running tasks should show a compact in-progress animation."
+	case containsAny(content, "token消耗", "token 使用", "token用量") || strings.Contains(lower, "token usage"):
+		return "Interactive status should expose token usage."
+	default:
+		return ""
+	}
+}
+
+func looksTransientControlMessage(content string) bool {
+	content = normalize(strings.ToLower(content))
+	if content == "" {
+		return true
+	}
+
+	for _, value := range []string{
+		"继续", "继续吧", "继续开发", "继续按照开发计划开发", "按计划执行", "好的", "ok", "hello", "你好",
+		"/continue", "/retry", "/status", "/help", "/clear", "/exit", "continue", "retry", "status", "help",
+	} {
+		if content == value {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAny(content string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(content, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func clipRunes(text string, limit int) string {
