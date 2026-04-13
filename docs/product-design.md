@@ -11,7 +11,7 @@
 和其他文档的分工：
 
 - [requirements.md](./requirements.md)：定义要解决什么问题、需要哪些能力
-- [system-design.md](./system-design.md)：定义这些能力如何落到架构和模块
+- [system-design.md](./system-design.md)：系统设计入口页，链接到概要设计与详细设计，定义这些能力如何落到架构和模块
 - 本文档：定义产品体验、交互心智和取舍原则
 
 ## 2. 产品判断
