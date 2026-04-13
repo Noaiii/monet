@@ -79,6 +79,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if !*showConfig {
+		printConfigTrustWarnings(os.Stderr, metadata)
+	}
 	settings.APIKey = chooseStringFlag(visited, "api-key", *apiKey, settings.APIKey)
 	settings.BaseURL = chooseStringFlag(visited, "base-url", *baseURL, settings.BaseURL)
 	settings.Model = chooseStringFlag(visited, "model", *model, settings.Model)
@@ -276,6 +279,7 @@ type configReportIssue struct {
 	Code        string `json:"code"`
 	Severity    string `json:"severity"`
 	Field       string `json:"field,omitempty"`
+	ConfigPath  string `json:"config_path,omitempty"`
 	ExpectedEnv string `json:"expected_env,omitempty"`
 	Detail      string `json:"detail,omitempty"`
 }
@@ -477,6 +481,15 @@ func collectConfigReportIssues(workspaceRoot string, settings config.Settings, m
 			commands = append(commands, fmt.Sprintf("monet -print-config-example > %q", filepath.Join(workspaceRoot, ".monet.json")))
 		}
 	}
+	for _, issue := range metadata.TrustIssues {
+		issues = append(issues, configReportIssue{
+			Code:       "workspace_config_field_ignored",
+			Severity:   "warning",
+			Field:      issue.Field,
+			ConfigPath: issue.Path,
+			Detail:     issue.Reason,
+		})
+	}
 	if strings.TrimSpace(settings.BaseURL) == "" {
 		issues = append(issues, configReportIssue{
 			Code:     "base_url_missing",
@@ -521,6 +534,9 @@ func collectConfigReportIssues(workspaceRoot string, settings config.Settings, m
 		if apiKey.FallbackEnv != "" {
 			commands = append(commands, fmt.Sprintf("export %s=...", apiKey.FallbackEnv))
 		}
+	}
+	if workspaceRoot != "" && len(metadata.TrustIssues) > 0 {
+		commands = append(commands, fmt.Sprintf("monet -print-config-example > %q", filepath.Join(workspaceRoot, ".monet.local.json")))
 	}
 	return issues, uniqueStrings(commands)
 }
@@ -579,6 +595,42 @@ func maybeAddConfigInspectionHint(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w; run monet -show-config to inspect resolved config", err)
+}
+
+func printConfigTrustWarnings(out io.Writer, metadata config.Metadata) {
+	if out == nil || len(metadata.TrustIssues) == 0 {
+		return
+	}
+	for _, warning := range summarizeTrustIssues(metadata.TrustIssues) {
+		fmt.Fprintf(out, "warning: %s\n", warning)
+	}
+}
+
+func summarizeTrustIssues(issues []config.TrustIssue) []string {
+	if len(issues) == 0 {
+		return nil
+	}
+	grouped := make(map[string][]string)
+	order := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		path := strings.TrimSpace(issue.Path)
+		if path == "" {
+			continue
+		}
+		if _, ok := grouped[path]; !ok {
+			order = append(order, path)
+		}
+		grouped[path] = append(grouped[path], strings.TrimSpace(issue.Field))
+	}
+	out := make([]string, 0, len(order))
+	for _, path := range order {
+		out = append(out, fmt.Sprintf(
+			"ignored high-risk workspace config fields in %s: %s; move them to .monet.local.json, global config, explicit -config, environment variables, or flags",
+			path,
+			strings.Join(uniqueStrings(grouped[path]), ", "),
+		))
+	}
+	return out
 }
 
 func looksLikeConfigInspectionCandidate(message string) bool {

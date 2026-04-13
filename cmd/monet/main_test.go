@@ -115,6 +115,9 @@ func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
 		config.Metadata{
 			SelectedProfile:       "ark",
 			SelectedProfileSource: "flag -profile",
+			TrustIssues: []config.TrustIssue{
+				{Path: "/tmp/workspace/.monet.json", Field: "allow_shell", Reason: "workspace config cannot set high-risk fields"},
+			},
 		},
 		map[string]bool{},
 		"",
@@ -131,15 +134,18 @@ func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
 	}
 	var hasConfigIssue bool
 	var hasAPIKeyIssue bool
+	var hasTrustIssue bool
 	for _, issue := range report.Issues {
 		switch issue.Code {
 		case "no_config_files_loaded":
 			hasConfigIssue = true
 		case "api_key_missing":
 			hasAPIKeyIssue = true
+		case "workspace_config_field_ignored":
+			hasTrustIssue = true
 		}
 	}
-	if !hasConfigIssue || !hasAPIKeyIssue {
+	if !hasConfigIssue || !hasAPIKeyIssue || !hasTrustIssue {
 		t.Fatalf("expected config and api key issues, got %+v", report.Issues)
 	}
 	commands := strings.Join(report.SuggestedCommands, "\n")
@@ -148,6 +154,9 @@ func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
 	}
 	if !strings.Contains(commands, `monet -print-config-example > "/tmp/workspace/.monet.json"`) {
 		t.Fatalf("expected config example hint, got %q", commands)
+	}
+	if !strings.Contains(commands, `monet -print-config-example > "/tmp/workspace/.monet.local.json"`) {
+		t.Fatalf("expected local config hint, got %q", commands)
 	}
 }
 
@@ -214,6 +223,19 @@ func TestMaybeAddConfigInspectionHintLeavesUnrelatedErrorsUntouched(t *testing.T
 	err := errors.New("network timeout")
 	if got := maybeAddConfigInspectionHint(err); got != err {
 		t.Fatalf("expected unrelated error to pass through, got %q", got.Error())
+	}
+}
+
+func TestSummarizeTrustIssues(t *testing.T) {
+	got := summarizeTrustIssues([]config.TrustIssue{
+		{Path: "/tmp/workspace/.monet.json", Field: "allow_shell"},
+		{Path: "/tmp/workspace/.monet.json", Field: "auto_approve"},
+	})
+	if len(got) != 1 {
+		t.Fatalf("expected one summary line, got %v", got)
+	}
+	if !strings.Contains(got[0], "allow_shell, auto_approve") {
+		t.Fatalf("unexpected summary line: %q", got[0])
 	}
 }
 

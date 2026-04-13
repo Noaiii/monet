@@ -488,6 +488,7 @@ echo "帮我总结这个仓库" | ./monet ...
 系统必须支持：
 
 - 全局配置文件与工作区配置文件
+- 工作区本地私有配置文件
 - 显式 `-config` 指定配置文件路径
 - 支持 `default_profile` 与 `profiles`，用于沉淀常用 provider / model 组合
 - 支持通过 `MONET_PROFILE` 或 `-profile` 选择激活 profile
@@ -495,6 +496,8 @@ echo "帮我总结这个仓库" | ./monet ...
 - 支持 `-show-config` 输出当前生效配置、激活 profile 与明显的启动问题
 - 配置优先级清晰且稳定：默认值 < 配置文件基础层 < 激活 profile < 环境变量 < 命令行参数
 - 配置解析对未知字段和非法数值给出明确错误
+- 工作区 `.monet.json` 不能直接设置 `base_url`、`api_key_env`、`allow_shell`、`auto_approve` 等高风险字段
+- 当工作区 `.monet.json` 尝试设置高风险字段时，CLI 启动阶段要给出明确 warning，`-show-config` 也要可见
 
 验收标准：
 
@@ -506,7 +509,7 @@ echo "帮我总结这个仓库" | ./monet ...
 
 当前实现范围：
 
-- 自动发现 `~/.config/monet/config.json` 与 `<root>/.monet.json`
+- 自动发现 `~/.config/monet/config.json`、`<root>/.monet.json` 与 `<root>/.monet.local.json`
 - 支持 `-config` 显式路径
 - 支持 `-print-config-example` 输出示例配置
 - 支持 `-show-config` 输出配置诊断 JSON
@@ -516,6 +519,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 当 API key 缺失时，会优先提示当前 profile 绑定的环境变量名称
 - 常见启动配置错误会追加 `-show-config` 排查提示
 - `OPENAI_API_KEY` 与 `-api-key` 仍保持更高优先级，覆盖 profile 提供的 API key 默认来源
+- 已把工作区高风险配置字段约束到 `.monet.local.json`、全局配置、环境变量、flags 或显式 `-config`
 
 ## 8. 非功能需求
 

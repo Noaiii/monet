@@ -69,6 +69,27 @@ type Metadata struct {
 	LoadedPaths           []string
 	SelectedProfile       string
 	SelectedProfileSource string
+	TrustIssues           []TrustIssue
+}
+
+type TrustIssue struct {
+	Path   string
+	Field  string
+	Reason string
+}
+
+type configScope string
+
+const (
+	configScopeExplicit       configScope = "explicit"
+	configScopeGlobal         configScope = "global"
+	configScopeWorkspace      configScope = "workspace"
+	configScopeWorkspaceLocal configScope = "workspace_local"
+)
+
+type discoveredConfig struct {
+	Path  string
+	Scope configScope
 }
 
 func Load() Env {
@@ -160,17 +181,19 @@ func ResolveWithMetadata(workspaceRoot, explicitPath, explicitProfile string) (S
 	}
 	var defaultProfile *string
 	profiles := make(map[string]Partial)
-	for _, path := range paths {
-		file, err := LoadFile(path)
+	for _, discovered := range paths {
+		file, err := LoadFile(discovered.Path)
 		if err != nil {
-			return Settings{}, metadata, fmt.Errorf("load config file %s: %w", path, err)
+			return Settings{}, metadata, fmt.Errorf("load config file %s: %w", discovered.Path, err)
 		}
-		settings = Merge(settings, file.Partial)
-		if file.DefaultProfile != nil {
-			defaultProfile = file.DefaultProfile
+		sanitized, issues := sanitizeFileForScope(file, discovered)
+		metadata.TrustIssues = append(metadata.TrustIssues, issues...)
+		settings = Merge(settings, sanitized.Partial)
+		if sanitized.DefaultProfile != nil {
+			defaultProfile = sanitized.DefaultProfile
 		}
-		mergeNamedProfiles(profiles, file.Profiles)
-		metadata.LoadedPaths = append(metadata.LoadedPaths, path)
+		mergeNamedProfiles(profiles, sanitized.Profiles)
+		metadata.LoadedPaths = append(metadata.LoadedPaths, discovered.Path)
 	}
 
 	if name, source := resolveProfileName(defaultProfile, explicitProfile); name != "" {
@@ -241,25 +264,29 @@ func MergePartials(base Partial, overrides ...Partial) Partial {
 	return merged
 }
 
-func discoverConfigPaths(workspaceRoot, explicitPath string) ([]string, error) {
+func discoverConfigPaths(workspaceRoot, explicitPath string) ([]discoveredConfig, error) {
 	if explicitPath != "" {
 		if !fileExists(explicitPath) {
 			return nil, fmt.Errorf("config file not found: %s", explicitPath)
 		}
-		return []string{explicitPath}, nil
+		return []discoveredConfig{{Path: explicitPath, Scope: configScopeExplicit}}, nil
 	}
 
-	var paths []string
+	var paths []discoveredConfig
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 		globalPath := filepath.Join(home, ".config", "monet", "config.json")
 		if fileExists(globalPath) {
-			paths = append(paths, globalPath)
+			paths = append(paths, discoveredConfig{Path: globalPath, Scope: configScopeGlobal})
 		}
 	}
 	if workspaceRoot != "" {
 		workspacePath := filepath.Join(workspaceRoot, ".monet.json")
 		if fileExists(workspacePath) {
-			paths = append(paths, workspacePath)
+			paths = append(paths, discoveredConfig{Path: workspacePath, Scope: configScopeWorkspace})
+		}
+		localPath := filepath.Join(workspaceRoot, ".monet.local.json")
+		if fileExists(localPath) {
+			paths = append(paths, discoveredConfig{Path: localPath, Scope: configScopeWorkspaceLocal})
 		}
 	}
 	return paths, nil
@@ -384,6 +411,59 @@ func resolveProfileName(defaultProfile *string, explicitProfile string) (string,
 func mergeNamedProfiles(dst, src map[string]Partial) {
 	for name, profile := range src {
 		dst[name] = MergePartials(dst[name], profile)
+	}
+}
+
+func sanitizeFileForScope(file File, discovered discoveredConfig) (File, []TrustIssue) {
+	if discovered.Scope != configScopeWorkspace {
+		return file, nil
+	}
+
+	sanitized := file
+	sanitizedPartial, sanitizedIssues := sanitizePartialForScope(file.Partial, discovered.Path, "")
+	sanitized.Partial = sanitizedPartial
+	if len(file.Profiles) == 0 {
+		return sanitized, sanitizedIssues
+	}
+
+	sanitized.Profiles = make(map[string]Partial, len(file.Profiles))
+	issues := append([]TrustIssue(nil), sanitizedIssues...)
+	for name, profile := range file.Profiles {
+		cleaned, profileIssues := sanitizePartialForScope(profile, discovered.Path, "profiles."+name+".")
+		sanitized.Profiles[name] = cleaned
+		issues = append(issues, profileIssues...)
+	}
+	return sanitized, issues
+}
+
+func sanitizePartialForScope(partial Partial, path string, prefix string) (Partial, []TrustIssue) {
+	sanitized := partial
+	var issues []TrustIssue
+
+	if partial.BaseURL != nil {
+		sanitized.BaseURL = nil
+		issues = append(issues, newTrustIssue(path, prefix+"base_url"))
+	}
+	if partial.APIKeyEnv != nil {
+		sanitized.APIKeyEnv = nil
+		issues = append(issues, newTrustIssue(path, prefix+"api_key_env"))
+	}
+	if partial.AllowShell != nil {
+		sanitized.AllowShell = nil
+		issues = append(issues, newTrustIssue(path, prefix+"allow_shell"))
+	}
+	if partial.AutoApprove != nil {
+		sanitized.AutoApprove = nil
+		issues = append(issues, newTrustIssue(path, prefix+"auto_approve"))
+	}
+	return sanitized, issues
+}
+
+func newTrustIssue(path string, field string) TrustIssue {
+	return TrustIssue{
+		Path:   path,
+		Field:  field,
+		Reason: "workspace config cannot set high-risk fields; move them to .monet.local.json, global config, explicit -config, environment variables, or flags",
 	}
 }
 
