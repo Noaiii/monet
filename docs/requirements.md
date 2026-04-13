@@ -493,7 +493,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 支持 `default_profile` 与 `profiles`，用于沉淀常用 provider / model 组合
 - 支持通过 `MONET_PROFILE` 或 `-profile` 选择激活 profile
 - 支持 `api_key_env`，允许 profile 指定默认读取哪个环境变量作为 API key
-- 支持 `-show-config` 输出当前生效配置、激活 profile 与明显的启动问题
+- 支持 `-show-config` 输出当前生效配置、可用 profiles、激活 profile 与明显的启动问题
 - 配置优先级清晰且稳定：默认值 < 配置文件基础层 < 激活 profile < 环境变量 < 命令行参数
 - 配置解析对未知字段和非法数值给出明确错误
 - 工作区 `.monet.json` 不能直接设置 `base_url`、`api_key_env`、`allow_shell`、`auto_approve` 等高风险字段
@@ -513,6 +513,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 支持 `-config` 显式路径
 - 支持 `-print-config-example` 输出示例配置
 - 支持 `-show-config` 输出配置诊断 JSON
+- 当自动生成示例配置时，优先建议写入 `.monet.local.json`
 - 已支持模型、语言、主题、日志、会话、shell 能力等常用选项的 JSON 配置
 - 已支持 `default_profile`、`profiles`、`MONET_PROFILE` 与 `-profile`
 - 已支持通过 `api_key_env` 为不同 profile 选择不同的 API key 环境变量

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -69,6 +70,7 @@ type Metadata struct {
 	LoadedPaths           []string
 	SelectedProfile       string
 	SelectedProfileSource string
+	AvailableProfiles     []string
 	TrustIssues           []TrustIssue
 }
 
@@ -195,13 +197,14 @@ func ResolveWithMetadata(workspaceRoot, explicitPath, explicitProfile string) (S
 		mergeNamedProfiles(profiles, sanitized.Profiles)
 		metadata.LoadedPaths = append(metadata.LoadedPaths, discovered.Path)
 	}
+	metadata.AvailableProfiles = sortedProfileNames(profiles)
 
 	if name, source := resolveProfileName(defaultProfile, explicitProfile); name != "" {
 		metadata.SelectedProfile = name
 		metadata.SelectedProfileSource = source
 		profile, ok := profiles[name]
 		if !ok {
-			return Settings{}, metadata, fmt.Errorf("selected profile %q from %s was not found", name, source)
+			return Settings{}, metadata, fmt.Errorf("selected profile %q from %s was not found; available profiles: %s", name, source, formatProfileList(metadata.AvailableProfiles))
 		}
 		settings = Merge(settings, profile)
 	}
@@ -412,6 +415,25 @@ func mergeNamedProfiles(dst, src map[string]Partial) {
 	for name, profile := range src {
 		dst[name] = MergePartials(dst[name], profile)
 	}
+}
+
+func sortedProfileNames(profiles map[string]Partial) []string {
+	if len(profiles) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(profiles))
+	for name := range profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func formatProfileList(names []string) string {
+	if len(names) == 0 {
+		return "[none]"
+	}
+	return strings.Join(names, ", ")
 }
 
 func sanitizeFileForScope(file File, discovered discoveredConfig) (File, []TrustIssue) {

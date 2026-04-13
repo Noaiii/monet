@@ -223,6 +223,27 @@ func TestResolveExplicitProfileOverridesEnvProfile(t *testing.T) {
 	}
 }
 
+func TestResolveReportsAvailableProfilesWhenSelectionIsMissing(t *testing.T) {
+	workspace := t.TempDir()
+	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
+		"profiles":{
+			"ark":{"model":"ark-code"},
+			"fast":{"model":"fast-code"}
+		}
+	}`)
+
+	_, metadata, err := ResolveWithMetadata(workspace, "", "missing")
+	if err == nil {
+		t.Fatal("expected missing profile error")
+	}
+	if !strings.Contains(err.Error(), "available profiles: ark, fast") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Join(metadata.AvailableProfiles, ",") != "ark,fast" {
+		t.Fatalf("unexpected available profiles: %v", metadata.AvailableProfiles)
+	}
+}
+
 func TestResolveWithMetadataReportsSelectedProfile(t *testing.T) {
 	workspace := t.TempDir()
 	writeConfigFile(t, filepath.Join(workspace, ".monet.json"), `{
@@ -247,6 +268,9 @@ func TestResolveWithMetadataReportsSelectedProfile(t *testing.T) {
 	}
 	if len(metadata.LoadedPaths) != 1 {
 		t.Fatalf("expected one loaded path, got %v", metadata.LoadedPaths)
+	}
+	if strings.Join(metadata.AvailableProfiles, ",") != "ark" {
+		t.Fatalf("unexpected available profiles: %v", metadata.AvailableProfiles)
 	}
 }
 

@@ -113,6 +113,7 @@ func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
 			APIKeyEnv:          "ARK_CODE_API_KEY",
 		},
 		config.Metadata{
+			AvailableProfiles:     []string{"ark", "openai"},
 			SelectedProfile:       "ark",
 			SelectedProfileSource: "flag -profile",
 			TrustIssues: []config.TrustIssue{
@@ -125,6 +126,9 @@ func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
 
 	if report.SelectedProfile != "ark" {
 		t.Fatalf("expected selected profile ark, got %q", report.SelectedProfile)
+	}
+	if strings.Join(report.AvailableProfiles, ",") != "ark,openai" {
+		t.Fatalf("unexpected available profiles: %v", report.AvailableProfiles)
 	}
 	if report.APIKey.ExpectedEnv != "ARK_CODE_API_KEY" {
 		t.Fatalf("expected ARK_CODE_API_KEY, got %+v", report.APIKey)
@@ -152,11 +156,8 @@ func TestBuildConfigReportIncludesProfileAndSetupHints(t *testing.T) {
 	if !strings.Contains(commands, "export ARK_CODE_API_KEY=...") {
 		t.Fatalf("expected api key export hint, got %q", commands)
 	}
-	if !strings.Contains(commands, `monet -print-config-example > "/tmp/workspace/.monet.json"`) {
-		t.Fatalf("expected config example hint, got %q", commands)
-	}
 	if !strings.Contains(commands, `monet -print-config-example > "/tmp/workspace/.monet.local.json"`) {
-		t.Fatalf("expected local config hint, got %q", commands)
+		t.Fatalf("expected config example hint, got %q", commands)
 	}
 }
 

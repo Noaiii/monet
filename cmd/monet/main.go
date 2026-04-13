@@ -244,6 +244,7 @@ type invocation struct {
 type configReport struct {
 	WorkspaceRoot         string              `json:"workspace_root"`
 	LoadedConfigFiles     []string            `json:"loaded_config_files"`
+	AvailableProfiles     []string            `json:"available_profiles,omitempty"`
 	SelectedProfile       string              `json:"selected_profile,omitempty"`
 	SelectedProfileSource string              `json:"selected_profile_source,omitempty"`
 	EffectiveSettings     configReportValues  `json:"effective_settings"`
@@ -417,6 +418,7 @@ func buildConfigReport(workspaceRoot string, settings config.Settings, metadata 
 	report := configReport{
 		WorkspaceRoot:         workspaceRoot,
 		LoadedConfigFiles:     append([]string(nil), metadata.LoadedPaths...),
+		AvailableProfiles:     append([]string(nil), metadata.AvailableProfiles...),
 		SelectedProfile:       metadata.SelectedProfile,
 		SelectedProfileSource: metadata.SelectedProfileSource,
 		EffectiveSettings: configReportValues{
@@ -478,7 +480,7 @@ func collectConfigReportIssues(workspaceRoot string, settings config.Settings, m
 			Severity: "info",
 		})
 		if workspaceRoot != "" {
-			commands = append(commands, fmt.Sprintf("monet -print-config-example > %q", filepath.Join(workspaceRoot, ".monet.json")))
+			commands = append(commands, fmt.Sprintf("monet -print-config-example > %q", filepath.Join(workspaceRoot, ".monet.local.json")))
 		}
 	}
 	for _, issue := range metadata.TrustIssues {
