@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"monet/internal/i18n"
+	"monet/internal/tools"
 )
 
 func TestAssessRunCommandReadOnly(t *testing.T) {
@@ -107,5 +108,34 @@ End Patch"}`),
 	}
 	if !strings.Contains(assessment.Summary, "*** Add File: snake.html") {
 		t.Fatalf("expected normalized patch preview, got: %q", assessment.Summary)
+	}
+}
+
+func TestAssessPermissionAskOverridesReason(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	assessment := Assess(messages, Request{
+		ToolName: "read_file",
+		Args:     []byte(`{"path":".env.production"}`),
+		Permission: tools.PermissionDecision{
+			Outcome:     tools.PermissionAsk,
+			Level:       RiskHigh,
+			Code:        tools.PermissionCodeSensitivePath,
+			Paths:       []string{".env.production"},
+			RememberKey: "permission:sensitive_path:.env.production",
+		},
+	})
+
+	if assessment.Reason != messages.PermissionReasonSensitivePath() {
+		t.Fatalf("unexpected permission reason: %q", assessment.Reason)
+	}
+	if !strings.Contains(assessment.Summary, ".env.production") {
+		t.Fatalf("expected sensitive path summary, got %q", assessment.Summary)
+	}
+	if assessment.RememberKey != "permission:sensitive_path:.env.production" {
+		t.Fatalf("unexpected remember key: %q", assessment.RememberKey)
 	}
 }

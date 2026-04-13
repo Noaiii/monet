@@ -161,6 +161,7 @@ func run() error {
 		MaxSteps:                  settings.MaxSteps,
 		MaxHistoryMessages:        settings.MaxHistoryMessages,
 		OutputLanguageInstruction: messages.AssistantLanguageInstruction(),
+		Messages:                  messages,
 		EnableStreaming:           reporter != nil && stdoutIsTerminal,
 		Client:                    client,
 		Tools:                     agentTools,

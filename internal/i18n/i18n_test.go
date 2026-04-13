@@ -53,6 +53,18 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.ApprovalWarningDetachedHead(); got != "警告: 当前处于 detached HEAD，建议先切到目标分支再提交。" {
 		t.Fatalf("unexpected detached head warning: %q", got)
 	}
+	if got := msgs.PermissionReasonProtectedPath(); got != "请求涉及受保护的工作区控制路径，默认不允许继续执行。" {
+		t.Fatalf("unexpected protected path reason: %q", got)
+	}
+	if got := msgs.PermissionReasonSensitivePath(); got != "请求涉及可能包含密钥或凭据的敏感路径，需要你额外确认。" {
+		t.Fatalf("unexpected sensitive path reason: %q", got)
+	}
+	if got := msgs.PermissionDenied("read_file", "请求涉及受保护的工作区控制路径，默认不允许继续执行。"); got != "已阻止 read_file: 请求涉及受保护的工作区控制路径，默认不允许继续执行。" {
+		t.Fatalf("unexpected permission denied text: %q", got)
+	}
+	if got := msgs.PermissionRepeatedDenied("apply_patch"); got != "本轮中类似的 apply_patch 请求已被拒绝，已直接阻止重复执行。" {
+		t.Fatalf("unexpected repeated denied text: %q", got)
+	}
 	if got := msgs.PlanHeader(); got != "执行计划" {
 		t.Fatalf("unexpected plan header text: %q", got)
 	}

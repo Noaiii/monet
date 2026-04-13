@@ -131,7 +131,9 @@ type readFileTool struct {
 }
 
 func NewReadFileTool(root string) Tool {
-	return &readFileTool{root: root}
+	return WithSpec(&readFileTool{root: root}, Spec{
+		Checker: newReadFilePermissionChecker(root),
+	})
 }
 
 func (t *readFileTool) Definition() llm.ToolDef {

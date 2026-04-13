@@ -38,7 +38,9 @@ type patchLine struct {
 }
 
 func NewApplyPatchTool(root string) Tool {
-	return &applyPatchTool{root: root}
+	return WithSpec(&applyPatchTool{root: root}, Spec{
+		Checker: newApplyPatchPermissionChecker(),
+	})
 }
 
 func (t *applyPatchTool) Definition() llm.ToolDef {

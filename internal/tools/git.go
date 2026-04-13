@@ -198,7 +198,9 @@ type gitAddTool struct {
 }
 
 func NewGitAddTool(root string) Tool {
-	return &gitAddTool{root: root}
+	return WithSpec(&gitAddTool{root: root}, Spec{
+		Checker: newGitAddPermissionChecker(root),
+	})
 }
 
 func (t *gitAddTool) Definition() llm.ToolDef {

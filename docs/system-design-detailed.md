@@ -125,6 +125,19 @@
 - 用户交互：`ask_user_choice`、`ask_user_input`
 - 虚拟委托：`delegate_read_only`（由 agent runtime 内部处理，不直接落在 `internal/tools`）
 
+当前工具元数据：
+
+- 每个内置工具都有统一元数据，首版覆盖 `read_only`、`destructive`、`concurrency_safe`、`user_facing_name`
+- 只读子任务工具集不再硬编码工具名，而是优先复用元数据中的 `read_only + concurrency_safe`
+
+当前权限自检：
+
+- 工具可在本地先返回 `allow / ask / deny / passthrough`
+- `read_file`、`apply_patch`、`git_add` 已接入敏感路径/内容保护
+- `.git/`、`.monet/` 等控制路径默认拒绝
+- `.env`、证书、私钥等敏感路径会升级为“需要额外确认”
+- 可疑凭据内容的补丁会升级为“需要额外确认”
+
 实现约束：
 
 - `apply_patch` 必须严格遵守统一补丁语法，并在解析失败时给出明确的修复建议
@@ -156,6 +169,8 @@
 - `git_commit` 审批会额外注入当前分支上下文，并在主分支或 detached HEAD 下给出安全提示
 - `git_commit` 审批会额外展示已暂存路径预览，并提醒未暂存/未跟踪改动不会进入本次提交
 - 审批记忆按“同类风险动作”而不是简单按工具名复用
+- 工具自检返回 `ask` 时，即使原工具默认不审批，也会进入外层统一审批链路
+- 同一轮里已被拒绝的同类请求会被本地熔断，避免模型重复发起相同高风险动作
 
 实现约束：
 

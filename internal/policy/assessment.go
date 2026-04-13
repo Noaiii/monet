@@ -36,16 +36,28 @@ func Assess(messages i18n.Messages, req Request) Assessment {
 
 	switch req.ToolName {
 	case "run_command":
-		return assessRunCommand(messages, req, assessment)
+		assessment = assessRunCommand(messages, req, assessment)
 	case "apply_patch":
-		return assessApplyPatch(messages, req, assessment)
+		assessment = assessApplyPatch(messages, req, assessment)
 	case "git_add":
-		return assessGitAdd(messages, req, assessment)
+		assessment = assessGitAdd(messages, req, assessment)
 	case "git_commit":
-		return assessGitCommit(messages, req, assessment)
-	default:
-		return assessment
+		assessment = assessGitCommit(messages, req, assessment)
 	}
+	if req.Permission.Outcome == tools.PermissionAsk {
+		reason, summary := DescribePermission(messages, req.Permission)
+		assessment.Level = maxRiskLevel(assessment.Level, req.Permission.Level)
+		if strings.TrimSpace(reason) != "" {
+			assessment.Reason = reason
+		}
+		if strings.TrimSpace(summary) != "" {
+			assessment.Summary = joinNonEmptyLines(summary, assessment.Summary)
+		}
+		if strings.TrimSpace(req.Permission.RememberKey) != "" {
+			assessment.RememberKey = req.Permission.RememberKey
+		}
+	}
+	return assessment
 }
 
 func assessRunCommand(messages i18n.Messages, req Request, assessment Assessment) Assessment {

@@ -226,6 +226,65 @@ func TestSessionValidatesToolArgsBeforeApproval(t *testing.T) {
 	}
 }
 
+func TestSessionSuppressesRepeatedDeniedToolRequests(t *testing.T) {
+	client := &fakeClient{
+		responses: []llm.Response{
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:        "call-1",
+						Name:      "read_file",
+						Arguments: json.RawMessage(`{"path":".git/config"}`),
+					},
+				},
+			},
+			{
+				ToolCalls: []llm.ToolCall{
+					{
+						ID:        "call-2",
+						Name:      "read_file",
+						Arguments: json.RawMessage(`{"path":".git/config"}`),
+					},
+				},
+			},
+			{Content: "done"},
+		},
+	}
+	checkCalls := 0
+	baseTool := &fakeTool{name: "read_file"}
+	guardedTool := tools.WithSpec(baseTool, tools.Spec{
+		Checker: tools.PermissionCheckerFunc(func(_ context.Context, _ json.RawMessage) (tools.PermissionDecision, error) {
+			checkCalls++
+			return tools.PermissionDecision{
+				Outcome: tools.PermissionDeny,
+				Code:    tools.PermissionCodeProtectedPath,
+			}, nil
+		}),
+	})
+
+	runner := New(Config{
+		RootDir:  ".",
+		MaxSteps: 4,
+		Client:   client,
+		Tools:    []tools.Tool{guardedTool},
+	})
+
+	if _, err := runner.Run(context.Background(), "inspect protected file"); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if checkCalls != 1 {
+		t.Fatalf("expected one permission check, got %d", checkCalls)
+	}
+	if baseTool.called {
+		t.Fatal("tool should not run when permission check denies it")
+	}
+	lastMessages := client.requests[2].Messages
+	if got := lastMessages[len(lastMessages)-1].Content; !strings.Contains(got, "repeated attempt was blocked") {
+		t.Fatalf("unexpected repeated denial content: %q", got)
+	}
+}
+
 func TestSessionCompactsHistoryIntoSystemSummary(t *testing.T) {
 	client := &fakeClient{
 		responses: []llm.Response{

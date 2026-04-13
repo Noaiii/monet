@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"monet/internal/i18n"
+	"monet/internal/tools"
 )
 
 func TestCLIApproverAutoApprove(t *testing.T) {
@@ -31,6 +32,31 @@ func TestCLIApproverRejectsNonInteractiveMutation(t *testing.T) {
 	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, false, messages)
 	if err := approver.Approve(context.Background(), Request{ToolName: "apply_patch"}); err == nil {
 		t.Fatal("expected approval error")
+	}
+}
+
+func TestCLIApproverRejectsNonInteractiveSensitiveRead(t *testing.T) {
+	messages, err := i18n.New("en")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+	approver := NewCLIApprover(nil, &bytes.Buffer{}, false, false, messages)
+	err = approver.Approve(context.Background(), Request{
+		ToolName: "read_file",
+		Args:     []byte(`{"path":".env"}`),
+		Metadata: tools.Metadata{ReadOnly: true},
+		Permission: tools.PermissionDecision{
+			Outcome: tools.PermissionAsk,
+			Level:   RiskHigh,
+			Code:    tools.PermissionCodeSensitivePath,
+			Paths:   []string{".env"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected approval error")
+	}
+	if !ShouldSuppressRetry(err) {
+		t.Fatalf("expected retry suppression for non-interactive approval error, got %v", err)
 	}
 }
 

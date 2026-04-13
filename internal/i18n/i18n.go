@@ -52,6 +52,11 @@ type catalog struct {
 	approvalReasonGitAddBroad            func(int) string
 	approvalReasonGitCommit              string
 	approvalReasonMalformedRequest       string
+	permissionReasonProtectedPath        string
+	permissionReasonSensitivePath        string
+	permissionReasonSensitiveContent     string
+	permissionDenied                     func(string, string) string
+	permissionRepeatedDenied             func(string) string
 	planHeader                           string
 	planStepRunning                      func(int, int, string) string
 	planStepCompleted                    func(int, int, string) string
@@ -220,9 +225,18 @@ var catalogs = map[string]catalog{
 		approvalReasonGitAddBroad: func(count int) string {
 			return fmt.Sprintf("会把整个工作区或较大范围的 %d 个路径加入暂存区。", count)
 		},
-		approvalReasonGitCommit:        "会基于当前已暂存内容创建新的 Git 提交。",
-		approvalReasonMalformedRequest: "工具参数不完整或无法解析，需要用户额外确认。",
-		planHeader:                     "执行计划",
+		approvalReasonGitCommit:          "会基于当前已暂存内容创建新的 Git 提交。",
+		approvalReasonMalformedRequest:   "工具参数不完整或无法解析，需要用户额外确认。",
+		permissionReasonProtectedPath:    "请求涉及受保护的工作区控制路径，默认不允许继续执行。",
+		permissionReasonSensitivePath:    "请求涉及可能包含密钥或凭据的敏感路径，需要你额外确认。",
+		permissionReasonSensitiveContent: "请求内容看起来包含密钥或凭据，需要你额外确认。",
+		permissionDenied: func(toolName, reason string) string {
+			return fmt.Sprintf("已阻止 %s: %s", toolName, reason)
+		},
+		permissionRepeatedDenied: func(toolName string) string {
+			return fmt.Sprintf("本轮中类似的 %s 请求已被拒绝，已直接阻止重复执行。", toolName)
+		},
+		planHeader: "执行计划",
 		planStepRunning: func(index, total int, title string) string {
 			return fmt.Sprintf("计划步骤 %d/%d 进行中: %s", index, total, title)
 		},
@@ -446,9 +460,18 @@ var catalogs = map[string]catalog{
 		approvalReasonGitAddBroad: func(count int) string {
 			return fmt.Sprintf("This will stage the whole workspace or a broad set of %d paths.", count)
 		},
-		approvalReasonGitCommit:        "This will create a new Git commit from the staged changes.",
-		approvalReasonMalformedRequest: "The tool arguments are incomplete or could not be parsed, so manual confirmation is required.",
-		planHeader:                     "Execution plan",
+		approvalReasonGitCommit:          "This will create a new Git commit from the staged changes.",
+		approvalReasonMalformedRequest:   "The tool arguments are incomplete or could not be parsed, so manual confirmation is required.",
+		permissionReasonProtectedPath:    "The request targets protected workspace control paths, so it is blocked by default.",
+		permissionReasonSensitivePath:    "The request targets paths that may contain secrets or credentials, so it needs extra confirmation.",
+		permissionReasonSensitiveContent: "The request content looks like it may contain secrets or credentials, so it needs extra confirmation.",
+		permissionDenied: func(toolName, reason string) string {
+			return fmt.Sprintf("blocked %s: %s", toolName, reason)
+		},
+		permissionRepeatedDenied: func(toolName string) string {
+			return fmt.Sprintf("A similar %s request was already denied in this turn, so the repeated attempt was blocked.", toolName)
+		},
+		planHeader: "Execution plan",
 		planStepRunning: func(index, total int, title string) string {
 			return fmt.Sprintf("Plan step %d/%d in progress: %s", index, total, title)
 		},
@@ -778,6 +801,26 @@ func (m Messages) ApprovalReasonGitCommit() string {
 
 func (m Messages) ApprovalReasonMalformedRequest() string {
 	return m.catalog().approvalReasonMalformedRequest
+}
+
+func (m Messages) PermissionReasonProtectedPath() string {
+	return m.catalog().permissionReasonProtectedPath
+}
+
+func (m Messages) PermissionReasonSensitivePath() string {
+	return m.catalog().permissionReasonSensitivePath
+}
+
+func (m Messages) PermissionReasonSensitiveContent() string {
+	return m.catalog().permissionReasonSensitiveContent
+}
+
+func (m Messages) PermissionDenied(toolName, reason string) string {
+	return m.catalog().permissionDenied(toolName, reason)
+}
+
+func (m Messages) PermissionRepeatedDenied(toolName string) string {
+	return m.catalog().permissionRepeatedDenied(toolName)
 }
 
 func (m Messages) PlanHeader() string {

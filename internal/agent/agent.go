@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"monet/internal/contextmgr"
+	"monet/internal/i18n"
 	"monet/internal/llm"
 	"monet/internal/policy"
 	"monet/internal/tools"
@@ -18,6 +19,7 @@ type Config struct {
 	MaxSteps                  int
 	MaxHistoryMessages        int
 	OutputLanguageInstruction string
+	Messages                  i18n.Messages
 	EnableStreaming           bool
 	Client                    llm.Client
 	Tools                     []tools.Tool
@@ -30,6 +32,7 @@ type Agent struct {
 	maxSteps                  int
 	contextManager            *contextmgr.Manager
 	outputLanguageInstruction string
+	messages                  i18n.Messages
 	enableStreaming           bool
 	client                    llm.Client
 	tools                     map[string]tools.Tool
@@ -59,6 +62,7 @@ func New(cfg Config) *Agent {
 		maxSteps:                  maxSteps,
 		contextManager:            contextmgr.New(cfg.MaxHistoryMessages),
 		outputLanguageInstruction: strings.TrimSpace(cfg.OutputLanguageInstruction),
+		messages:                  cfg.Messages,
 		enableStreaming:           cfg.EnableStreaming,
 		client:                    cfg.Client,
 		tools:                     toolMap,
@@ -90,6 +94,7 @@ type Session struct {
 	approver            policy.Approver
 	lastTurnUsage       llm.Usage
 	cumulativeUsage     llm.Usage
+	blockedToolCalls    map[string]string
 	turn                int
 }
 
@@ -166,6 +171,7 @@ func (a *Agent) NewSession() *Session {
 		systemAdditionOrder: nil,
 		systemAdditions:     make(map[string]string),
 		approver:            a.newApprover(),
+		blockedToolCalls:    make(map[string]string),
 	}
 }
 
@@ -197,6 +203,7 @@ func (s *Session) RunTurn(ctx context.Context, prompt string) (string, error) {
 
 	intent := detectPlanIntent(prompt, s.pendingPlan != nil)
 	s.PrimeTaskBrief(prompt)
+	s.blockedToolCalls = make(map[string]string)
 	s.turn++
 	s.recordEvent(Event{
 		Type:    "user_turn",
@@ -764,12 +771,60 @@ func (s *Session) executeTool(ctx context.Context, call llm.ToolCall) string {
 		}
 	}
 
+	// Cache same-turn denials after args are normalized so the model cannot keep
+	// replaying an already rejected action with equivalent payload formatting.
+	blockKey := blockedToolCallKey(call.Name, args)
+	if blockedMessage, ok := s.blockedToolCalls[blockKey]; ok {
+		s.recordEvent(Event{
+			Type:       "tool_result",
+			Turn:       s.turn,
+			ToolName:   call.Name,
+			ToolCallID: call.ID,
+			Error:      blockedMessage,
+		})
+		return "ERROR: " + blockedMessage
+	}
+
+	toolMeta := tools.MetadataFor(tool)
+	permissionDecision, err := tools.CheckPermission(ctx, tool, args)
+	if err != nil {
+		s.recordEvent(Event{
+			Type:       "tool_result",
+			Turn:       s.turn,
+			ToolName:   call.Name,
+			ToolCallID: call.ID,
+			Error:      err.Error(),
+		})
+		return "ERROR: " + err.Error()
+	}
+	if permissionDecision.Outcome == tools.PermissionDeny {
+		reason, _ := policy.DescribePermission(s.agent.messages, permissionDecision)
+		if strings.TrimSpace(reason) == "" {
+			reason = "blocked by tool permission check"
+		}
+		message := s.agent.messages.PermissionDenied(call.Name, reason)
+		s.blockedToolCalls[blockKey] = s.agent.messages.PermissionRepeatedDenied(call.Name)
+		s.recordEvent(Event{
+			Type:       "tool_result",
+			Turn:       s.turn,
+			ToolName:   call.Name,
+			ToolCallID: call.ID,
+			Error:      message,
+		})
+		return "ERROR: " + message
+	}
+
 	if s.approver != nil {
 		if err := s.approver.Approve(ctx, policy.Request{
-			ToolName: call.Name,
-			Args:     args,
-			RootDir:  s.agent.rootDir,
+			ToolName:   call.Name,
+			Args:       args,
+			RootDir:    s.agent.rootDir,
+			Metadata:   toolMeta,
+			Permission: permissionDecision,
 		}); err != nil {
+			if policy.ShouldSuppressRetry(err) {
+				s.blockedToolCalls[blockKey] = s.agent.messages.PermissionRepeatedDenied(call.Name)
+			}
 			s.recordEvent(Event{
 				Type:       "tool_result",
 				Turn:       s.turn,
@@ -888,14 +943,21 @@ func (a *Agent) newApprover() policy.Approver {
 
 func (a *Agent) newReadOnlyDelegateAgent() *Agent {
 	subTools := make(map[string]tools.Tool)
-	subDefs := make([]llm.ToolDef, 0, len(readOnlyDelegateToolNames))
-	for _, name := range readOnlyDelegateToolNames {
-		tool, ok := a.tools[name]
+	subDefs := make([]llm.ToolDef, 0, len(a.toolDefs))
+	for _, def := range a.toolDefs {
+		if def.Name == readOnlyDelegateToolName {
+			continue
+		}
+		tool, ok := a.tools[def.Name]
 		if !ok {
 			continue
 		}
-		subTools[name] = tool
-		subDefs = append(subDefs, tool.Definition())
+		meta := tools.MetadataFor(tool)
+		if !meta.ReadOnly || !meta.ConcurrencySafe {
+			continue
+		}
+		subTools[def.Name] = tool
+		subDefs = append(subDefs, def)
 	}
 
 	contextManager := contextmgr.New(0)
@@ -911,6 +973,7 @@ func (a *Agent) newReadOnlyDelegateAgent() *Agent {
 		maxSteps:                  clampMaxSteps(a.maxSteps, 4),
 		contextManager:            contextManager,
 		outputLanguageInstruction: a.outputLanguageInstruction,
+		messages:                  a.messages,
 		enableStreaming:           false,
 		client:                    a.client,
 		tools:                     subTools,
@@ -965,16 +1028,6 @@ func clampMaxSteps(current int, cap int) int {
 	return current
 }
 
-var readOnlyDelegateToolNames = []string{
-	"list_files",
-	"read_file",
-	"search_text",
-	"list_skill_resources",
-	"read_skill_resource",
-	"git_status",
-	"git_diff",
-}
-
 func (a *Agent) systemPrompt() string {
 	body := fmt.Sprintf(
 		"You are Monet, a local coding agent operating inside workspace root %q.\n"+
@@ -1011,6 +1064,10 @@ func shouldRecordTaskProgress(intent planIntent, result string) bool {
 		return false
 	}
 	return strings.TrimSpace(result) != ""
+}
+
+func blockedToolCallKey(name string, args json.RawMessage) string {
+	return strings.TrimSpace(name) + "\n" + strings.TrimSpace(string(args))
 }
 
 func cloneMessages(in []llm.Message) []llm.Message {

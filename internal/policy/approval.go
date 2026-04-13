@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"monet/internal/i18n"
+	"monet/internal/tools"
 	"monet/internal/workspace"
 )
 
@@ -19,9 +20,25 @@ type Approver interface {
 type Factory func() Approver
 
 type Request struct {
-	ToolName string
-	Args     json.RawMessage
-	RootDir  string
+	ToolName   string
+	Args       json.RawMessage
+	RootDir    string
+	Metadata   tools.Metadata
+	Permission tools.PermissionDecision
+}
+
+type ApprovalError struct {
+	message       string
+	suppressRetry bool
+}
+
+func (e ApprovalError) Error() string {
+	return e.message
+}
+
+func ShouldSuppressRetry(err error) bool {
+	var approvalErr ApprovalError
+	return errors.As(err, &approvalErr) && approvalErr.suppressRetry
 }
 
 type lineReader interface {
@@ -59,7 +76,7 @@ func (a *CLIApprover) SetPromptHooks(beforePrompt, afterPrompt func()) {
 }
 
 func (a *CLIApprover) Approve(_ context.Context, req Request) error {
-	if !requiresApproval(req.ToolName) {
+	if !requiresApproval(req) {
 		return nil
 	}
 	if a == nil {
@@ -78,7 +95,10 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 		return nil
 	}
 	if !a.interactive || a.input == nil {
-		return errors.New(a.messages.ApprovalRequiredNonInteractive(req.ToolName, assessment.Level))
+		return ApprovalError{
+			message:       a.messages.ApprovalRequiredNonInteractive(req.ToolName, assessment.Level),
+			suppressRetry: true,
+		}
 	}
 	if a.beforePrompt != nil {
 		a.beforePrompt()
@@ -109,7 +129,10 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 			return nil
 		case "n", "no":
 			fmt.Fprintln(a.out)
-			return errors.New(a.messages.ApprovalDenied(req.ToolName))
+			return ApprovalError{
+				message:       a.messages.ApprovalDenied(req.ToolName),
+				suppressRetry: true,
+			}
 		case "a", "always":
 			a.rememberByKey[rememberKey] = true
 			fmt.Fprintln(a.out)
@@ -125,8 +148,17 @@ func (a *CLIApprover) Approve(_ context.Context, req Request) error {
 	}
 }
 
-func requiresApproval(toolName string) bool {
-	switch toolName {
+func requiresApproval(req Request) bool {
+	switch req.Permission.Outcome {
+	case tools.PermissionAllow:
+		return false
+	case tools.PermissionAsk:
+		return true
+	}
+	if req.Metadata.RequiresApproval {
+		return true
+	}
+	switch req.ToolName {
 	case "apply_patch", "run_command", "git_add", "git_commit":
 		return true
 	default:
