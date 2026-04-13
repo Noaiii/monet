@@ -824,6 +824,12 @@ func (s *Session) executeReadOnlyDelegate(ctx context.Context, args json.RawMess
 	if request.Task == "" {
 		return "", fmt.Errorf("task is required")
 	}
+	s.recordEvent(Event{
+		Type:     "delegate_started",
+		Turn:     s.turn,
+		ToolName: readOnlyDelegateToolName,
+		Content:  request.Task,
+	})
 
 	childAgent := s.agent.newReadOnlyDelegateAgent()
 	childSession := childAgent.NewSession()
@@ -838,9 +844,23 @@ func (s *Session) executeReadOnlyDelegate(ctx context.Context, args json.RawMess
 
 	result, err := childSession.RunTurn(ctx, request.Task)
 	if err != nil {
+		s.recordEvent(Event{
+			Type:     "delegate_failed",
+			Turn:     s.turn,
+			ToolName: readOnlyDelegateToolName,
+			Content:  request.Task,
+			Error:    err.Error(),
+		})
 		return "", fmt.Errorf("read-only delegate failed: %w", err)
 	}
-	return renderReadOnlyDelegateResult(request, result), nil
+	rendered := renderReadOnlyDelegateResult(request, result)
+	s.recordEvent(Event{
+		Type:     "delegate_completed",
+		Turn:     s.turn,
+		ToolName: readOnlyDelegateToolName,
+		Content:  rendered,
+	})
+	return rendered, nil
 }
 
 func usagePtr(usage llm.Usage) *llm.Usage {

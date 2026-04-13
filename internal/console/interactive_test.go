@@ -203,6 +203,18 @@ func TestStatusPhaseLineShowsPlanStep(t *testing.T) {
 	}
 }
 
+func TestStatusPhaseLineShowsDelegate(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	got := statusPhaseLine(messages, TaskSnapshot{Phase: "delegate"})
+	if got != messages.StatusPhaseDelegate() {
+		t.Fatalf("unexpected delegate phase line: %q", got)
+	}
+}
+
 func TestHandleActiveCommandStatusShowsQueuedInputPreview(t *testing.T) {
 	messages, err := i18n.New("zh")
 	if err != nil {
@@ -395,6 +407,7 @@ func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
 		source.Append("/continue\n")
 		<-client.requestStarted
 		<-client.requestStarted
+		time.Sleep(250 * time.Millisecond)
 		source.Close()
 	}()
 
@@ -466,6 +479,27 @@ func TestPrintActiveStatusShowsTaskBrief(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), messages.StatusTaskNextStep("2/3 持久化运行中状态")) {
 		t.Fatalf("missing next step in %q", out.String())
+	}
+}
+
+func TestPrintActiveStatusShowsDelegateTask(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printActiveStatus(&out, messages, Theme{}, nil, nil, TaskSnapshot{
+		Active:      true,
+		Phase:       "delegate",
+		CurrentStep: "检查仓库结构",
+	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
+
+	if !strings.Contains(out.String(), messages.StatusPhaseDelegate()) {
+		t.Fatalf("missing delegate phase in %q", out.String())
+	}
+	if !strings.Contains(out.String(), messages.StatusCurrentDelegate("检查仓库结构")) {
+		t.Fatalf("missing delegate task in %q", out.String())
 	}
 }
 

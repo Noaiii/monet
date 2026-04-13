@@ -452,10 +452,11 @@
 - 子 Agent 当前只拿到只读工具子集，不继承 `apply_patch`、`run_command`、`git_add`、`git_commit` 等可写能力
 - 子 Agent 使用独立 session 与上下文压缩器，不共享父任务消息、计划和 `task_brief`
 - 当前显式共享的内容仅限 `skills` 与 `session:*` memoized additions；父任务最终只接收子任务摘要，不暴露中间工具噪音
+- 已补充 `delegate_started / delegate_completed / delegate_failed` 事件，父任务和终端状态页能看到子任务阶段、目标和失败边界
+- 子任务取消沿用父上下文，当前已有回归测试覆盖“父任务取消时子任务同步收敛”
 
 待补充：
 
-- 为子任务补充更细粒度的阶段事件和失败可见性，而不是只通过最终工具结果回传
 - 增加父子任务取消、超时和资源清理的专项测试与状态展示
 - 评估是否需要支持多子任务并发，以及对应的配额和隔离约束
 

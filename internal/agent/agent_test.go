@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -690,12 +691,14 @@ func TestSessionDelegatesReadOnlySubtaskThroughIsolatedAgent(t *testing.T) {
 		},
 	}
 	listTool := &fakeTool{name: "list_files"}
+	sink := &fakeEventSink{}
 
 	runner := New(Config{
-		RootDir:  ".",
-		MaxSteps: 4,
-		Client:   client,
-		Tools:    []tools.Tool{listTool, &fakeTool{name: "apply_patch"}},
+		RootDir:   ".",
+		MaxSteps:  4,
+		Client:    client,
+		Tools:     []tools.Tool{listTool, &fakeTool{name: "apply_patch"}},
+		EventSink: sink,
 	})
 
 	result, err := runner.Run(context.Background(), "检查仓库")
@@ -727,6 +730,50 @@ func TestSessionDelegatesReadOnlySubtaskThroughIsolatedAgent(t *testing.T) {
 	lastMessage := parentFollowup.Messages[len(parentFollowup.Messages)-1].Content
 	if !strings.Contains(lastMessage, "Sub-agent summary:") {
 		t.Fatalf("expected parent to receive sub-agent summary, got: %q", lastMessage)
+	}
+	types := joinedEventTypes(sink.events)
+	for _, want := range []string{"delegate_started", "delegate_completed"} {
+		if !strings.Contains(types, want) {
+			t.Fatalf("missing event %q in %q", want, types)
+		}
+	}
+}
+
+func TestSessionReadOnlyDelegateRespectsCancellation(t *testing.T) {
+	client := &blockingDelegateClient{
+		first: llm.Response{
+			ToolCalls: []llm.ToolCall{
+				{
+					ID:        "delegate-1",
+					Name:      readOnlyDelegateToolName,
+					Arguments: json.RawMessage(`{"task":"只读检查仓库"}`),
+				},
+			},
+		},
+		childStarted: make(chan struct{}),
+	}
+	sink := &fakeEventSink{}
+
+	runner := New(Config{
+		RootDir:   ".",
+		MaxSteps:  4,
+		Client:    client,
+		Tools:     []tools.Tool{&fakeTool{name: "list_files"}},
+		EventSink: sink,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-client.childStarted
+		cancel()
+	}()
+
+	if _, err := runner.Run(ctx, "检查仓库"); err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context cancellation, got %v", err)
+	}
+	types := joinedEventTypes(sink.events)
+	if !strings.Contains(types, "delegate_failed") {
+		t.Fatalf("expected delegate_failed event, got %q", types)
 	}
 }
 
@@ -821,6 +868,36 @@ type fakeEventSink struct {
 func (s *fakeEventSink) WriteEvent(event Event) error {
 	s.events = append(s.events, event)
 	return nil
+}
+
+type blockingDelegateClient struct {
+	first        llm.Response
+	requests     []llm.Request
+	childStarted chan struct{}
+}
+
+func (c *blockingDelegateClient) Create(ctx context.Context, req llm.Request) (llm.Response, error) {
+	c.requests = append(c.requests, req)
+	if len(c.requests) == 1 {
+		if c.childStarted == nil {
+			c.childStarted = make(chan struct{})
+		}
+		return c.first, nil
+	}
+	if len(c.requests) == 2 && c.childStarted != nil {
+		close(c.childStarted)
+		c.childStarted = nil
+	}
+	<-ctx.Done()
+	return llm.Response{}, ctx.Err()
+}
+
+func joinedEventTypes(events []Event) string {
+	var parts []string
+	for _, event := range events {
+		parts = append(parts, event.Type)
+	}
+	return strings.Join(parts, ",")
 }
 
 func hasToolDefNamed(defs []llm.ToolDef, name string) bool {

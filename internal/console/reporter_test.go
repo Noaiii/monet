@@ -184,3 +184,31 @@ func TestEventReporterPrintsPlanEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestEventReporterPrintsDelegateLifecycle(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	events := []agent.Event{
+		{Type: "delegate_started", Content: "检查仓库结构"},
+		{Type: "delegate_completed", Content: "Sub-agent summary:\n仓库主要有 cmd/ 和 internal/。"},
+	}
+
+	for _, event := range events {
+		if err := reporter.WriteEvent(event); err != nil {
+			t.Fatalf("write event: %v", err)
+		}
+	}
+
+	rendered := out.String()
+	if !bytes.Contains([]byte(rendered), []byte("只读子任务")) {
+		t.Fatalf("expected delegate lifecycle output, got %q", rendered)
+	}
+	if !bytes.Contains([]byte(rendered), []byte("已完成")) {
+		t.Fatalf("expected delegate completion output, got %q", rendered)
+	}
+}

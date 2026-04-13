@@ -57,6 +57,9 @@ type catalog struct {
 	planStepCompleted                    func(int, int, string) string
 	waitingForResponse                   string
 	runningTool                          func(string) string
+	runningDelegate                      func(string) string
+	delegateCompleted                    func(string) string
+	delegateFailed                       func(string) string
 	toolFailed                           func(string) string
 	taskFailed                           string
 	failureReason                        func(string) string
@@ -116,6 +119,7 @@ type catalog struct {
 	statusPhaseRunning                   string
 	statusPhaseAssistant                 string
 	statusPhaseTool                      func(string) string
+	statusPhaseDelegate                  string
 	statusPhasePlanStep                  string
 	statusQueuedInput                    func(string) string
 	statusBranch                         func(string) string
@@ -124,6 +128,7 @@ type catalog struct {
 	statusWorkspaceDirty                 func(int, int, int) string
 	statusWorkspaceUnavailable           func(string) string
 	statusCurrentTool                    func(string) string
+	statusCurrentDelegate                func(string) string
 	statusCurrentStep                    func(int, int, string) string
 	noPendingPlan                        string
 	planCleared                          string
@@ -225,6 +230,9 @@ var catalogs = map[string]catalog{
 		},
 		waitingForResponse: "正在等待模型响应...",
 		runningTool:        func(name string) string { return "正在执行工具: " + name },
+		runningDelegate:    func(task string) string { return "正在执行只读子任务: " + task },
+		delegateCompleted:  func(summary string) string { return "只读子任务已完成: " + summary },
+		delegateFailed:     func(task string) string { return "只读子任务失败: " + task },
 		toolFailed:         func(name string) string { return "工具执行失败: " + name },
 		taskFailed:         "本轮执行失败",
 		failureReason: func(reason string) string {
@@ -324,6 +332,7 @@ var catalogs = map[string]catalog{
 		statusPhaseRunning:      "当前阶段: 任务进行中",
 		statusPhaseAssistant:    "当前阶段: 正在整理回答",
 		statusPhaseTool:         func(name string) string { return "当前阶段: 正在执行工具 " + name },
+		statusPhaseDelegate:     "当前阶段: 正在执行只读子任务",
 		statusPhasePlanStep:     "当前阶段: 正在执行计划步骤",
 		statusQueuedInput:       func(preview string) string { return "排队中的补充输入: " + preview },
 		statusBranch:            func(branch string) string { return "当前分支: " + branch },
@@ -334,6 +343,7 @@ var catalogs = map[string]catalog{
 		},
 		statusWorkspaceUnavailable: func(reason string) string { return "工作区状态不可用: " + reason },
 		statusCurrentTool:          func(name string) string { return "当前工具: " + name },
+		statusCurrentDelegate:      func(task string) string { return "当前子任务: " + task },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("当前步骤: %d/%d %s", index, total, title)
 		},
@@ -445,6 +455,9 @@ var catalogs = map[string]catalog{
 		},
 		waitingForResponse: "Waiting for the model response...",
 		runningTool:        func(name string) string { return "Running tool: " + name },
+		runningDelegate:    func(task string) string { return "Running read-only subtask: " + task },
+		delegateCompleted:  func(summary string) string { return "Read-only subtask completed: " + summary },
+		delegateFailed:     func(task string) string { return "Read-only subtask failed: " + task },
 		toolFailed:         func(name string) string { return "Tool failed: " + name },
 		taskFailed:         "The current turn failed",
 		failureReason: func(reason string) string {
@@ -544,6 +557,7 @@ var catalogs = map[string]catalog{
 		statusPhaseRunning:      "Current phase: task is still running",
 		statusPhaseAssistant:    "Current phase: preparing the assistant response",
 		statusPhaseTool:         func(name string) string { return "Current phase: running tool " + name },
+		statusPhaseDelegate:     "Current phase: running read-only subtask",
 		statusPhasePlanStep:     "Current phase: running the current plan step",
 		statusQueuedInput:       func(preview string) string { return "Queued follow-up input: " + preview },
 		statusBranch:            func(branch string) string { return "Current branch: " + branch },
@@ -554,6 +568,7 @@ var catalogs = map[string]catalog{
 		},
 		statusWorkspaceUnavailable: func(reason string) string { return "Workspace status unavailable: " + reason },
 		statusCurrentTool:          func(name string) string { return "Current tool: " + name },
+		statusCurrentDelegate:      func(task string) string { return "Current subtask: " + task },
 		statusCurrentStep: func(index, total int, title string) string {
 			return fmt.Sprintf("Current step: %d/%d %s", index, total, title)
 		},
@@ -780,6 +795,18 @@ func (m Messages) WaitingForResponse() string {
 
 func (m Messages) RunningTool(name string) string {
 	return m.catalog().runningTool(name)
+}
+
+func (m Messages) RunningDelegate(task string) string {
+	return m.catalog().runningDelegate(task)
+}
+
+func (m Messages) DelegateCompleted(summary string) string {
+	return m.catalog().delegateCompleted(summary)
+}
+
+func (m Messages) DelegateFailed(task string) string {
+	return m.catalog().delegateFailed(task)
 }
 
 func (m Messages) ToolFailed(name string) string {
@@ -1018,6 +1045,10 @@ func (m Messages) StatusPhaseTool(name string) string {
 	return m.catalog().statusPhaseTool(name)
 }
 
+func (m Messages) StatusPhaseDelegate() string {
+	return m.catalog().statusPhaseDelegate
+}
+
 func (m Messages) StatusPhasePlanStep() string {
 	return m.catalog().statusPhasePlanStep
 }
@@ -1048,6 +1079,10 @@ func (m Messages) StatusWorkspaceUnavailable(reason string) string {
 
 func (m Messages) StatusCurrentTool(name string) string {
 	return m.catalog().statusCurrentTool(name)
+}
+
+func (m Messages) StatusCurrentDelegate(task string) string {
+	return m.catalog().statusCurrentDelegate(task)
 }
 
 func (m Messages) StatusCurrentStep(index, total int, title string) string {

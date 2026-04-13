@@ -57,11 +57,12 @@ func TestTaskTrackerProjectsVisiblePhase(t *testing.T) {
 	events := []agent.Event{
 		{Type: "user_turn"},
 		{Type: "tool_call", ToolName: "apply_patch"},
+		{Type: "delegate_started", Content: "检查仓库结构"},
 		{Type: "assistant_stream_delta", Content: "partial"},
 		{Type: "plan_step_started", Content: "实现交互优化", PlanIndex: 1, PlanTotal: 2},
 	}
 
-	wantPhases := []string{"model", "tool", "assistant", "plan_step"}
+	wantPhases := []string{"model", "tool", "delegate", "assistant", "plan_step"}
 	for index, event := range events {
 		if err := tracker.WriteEvent(event); err != nil {
 			t.Fatalf("write event %d: %v", index, err)
@@ -85,6 +86,7 @@ func TestTaskTrackerCheckpointHookRunsForPlanEvents(t *testing.T) {
 		{Type: "tool_call"},
 		{Type: "tool_result", ToolName: "read_file"},
 		{Type: "tool_result", ToolName: "ask_user_input"},
+		{Type: "delegate_completed", Content: "子任务摘要"},
 		{Type: "plan_step_completed"},
 		{Type: "turn_error"},
 	} {
@@ -94,7 +96,19 @@ func TestTaskTrackerCheckpointHookRunsForPlanEvents(t *testing.T) {
 	}
 
 	got := strings.Join(checkpointed, ",")
-	if got != "plan_created,tool_result,plan_step_completed,turn_error" {
+	if got != "plan_created,tool_result,delegate_completed,plan_step_completed,turn_error" {
 		t.Fatalf("unexpected checkpoint events: %q", got)
+	}
+}
+
+func TestTaskTrackerShowsCurrentDelegateTask(t *testing.T) {
+	tracker := NewTaskTracker()
+	if err := tracker.WriteEvent(agent.Event{Type: "delegate_started", Content: "检查仓库结构"}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	got := tracker.Snapshot()
+	if got.Phase != "delegate" || got.CurrentStep != "检查仓库结构" {
+		t.Fatalf("unexpected delegate snapshot: %+v", got)
 	}
 }

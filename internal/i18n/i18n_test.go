@@ -128,6 +128,21 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusPhaseTool("apply_patch"); got != "当前阶段: 正在执行工具 apply_patch" {
 		t.Fatalf("unexpected tool phase text: %q", got)
 	}
+	if got := msgs.RunningDelegate("检查仓库结构"); got != "正在执行只读子任务: 检查仓库结构" {
+		t.Fatalf("unexpected delegate running text: %q", got)
+	}
+	if got := msgs.DelegateCompleted("仓库主要有 cmd/ 和 internal/"); got != "只读子任务已完成: 仓库主要有 cmd/ 和 internal/" {
+		t.Fatalf("unexpected delegate completed text: %q", got)
+	}
+	if got := msgs.DelegateFailed("检查仓库结构"); got != "只读子任务失败: 检查仓库结构" {
+		t.Fatalf("unexpected delegate failed text: %q", got)
+	}
+	if got := msgs.StatusPhaseDelegate(); got != "当前阶段: 正在执行只读子任务" {
+		t.Fatalf("unexpected delegate phase text: %q", got)
+	}
+	if got := msgs.StatusCurrentDelegate("检查仓库结构"); got != "当前子任务: 检查仓库结构" {
+		t.Fatalf("unexpected current delegate text: %q", got)
+	}
 	if got := msgs.StatusPhasePlanStep(); got != "当前阶段: 正在执行计划步骤" {
 		t.Fatalf("unexpected plan step phase text: %q", got)
 	}

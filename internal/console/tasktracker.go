@@ -96,6 +96,24 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 		if plan := strings.TrimSpace(event.Plan); plan != "" {
 			t.snapshot.Plan = plan
 		}
+	case "delegate_started":
+		t.snapshot.Active = true
+		t.snapshot.Phase = "delegate"
+		t.snapshot.ToolName = ""
+		t.snapshot.CurrentStep = event.Content
+		t.snapshot.LastError = ""
+	case "delegate_completed":
+		t.snapshot.Active = true
+		t.snapshot.Phase = "model"
+		t.snapshot.ToolName = ""
+		t.snapshot.CurrentStep = ""
+		t.snapshot.LastError = ""
+	case "delegate_failed":
+		t.snapshot.Active = true
+		t.snapshot.Phase = "delegate"
+		t.snapshot.ToolName = ""
+		t.snapshot.CurrentStep = event.Content
+		t.snapshot.LastError = event.Error
 	case "tool_call":
 		t.snapshot.Active = true
 		t.snapshot.Phase = "tool"
@@ -135,7 +153,7 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 
 func shouldCheckpointEvent(event agent.Event) bool {
 	switch event.Type {
-	case "plan_created", "plan_step_started", "plan_step_completed", "turn_error":
+	case "plan_created", "plan_step_started", "plan_step_completed", "delegate_completed", "delegate_failed", "turn_error":
 		return true
 	case "tool_result":
 		return strings.TrimSpace(event.Error) == "" && shouldCheckpointToolResult(event.ToolName)

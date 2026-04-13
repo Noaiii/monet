@@ -151,6 +151,30 @@ func (r *EventReporter) renderLocked(event agent.Event) error {
 		r.closeStreamLocked()
 		_, err := fmt.Fprintln(r.out, r.theme.Success(r.messages.PlanStepCompleted(event.PlanIndex, event.PlanTotal, event.Content)))
 		return err
+	case "delegate_started":
+		r.closeStreamLocked()
+		r.startStatusLocked(r.messages.RunningDelegate(compactReporterPreview(event.Content, 64)), 0)
+		if r.animator != nil {
+			return nil
+		}
+		_, err := fmt.Fprintln(r.out, r.theme.Tool(r.messages.RunningDelegate(compactReporterPreview(event.Content, 64))))
+		return err
+	case "delegate_completed":
+		r.stopStatusLocked()
+		r.closeStreamLocked()
+		if _, err := fmt.Fprintln(r.out, r.theme.Muted(r.messages.DelegateCompleted(compactReporterPreview(event.Content, 96)))); err != nil {
+			return err
+		}
+		r.startStatusLocked(r.messages.WaitingForResponse(), resumeAnimationDelay)
+		return nil
+	case "delegate_failed":
+		r.stopStatusLocked()
+		r.closeStreamLocked()
+		if _, err := fmt.Fprintln(r.out, r.theme.Warning(r.messages.DelegateFailed(compactReporterPreview(event.Content, 64)))); err != nil {
+			return err
+		}
+		r.startStatusLocked(r.messages.WaitingForResponse(), resumeAnimationDelay)
+		return nil
 	case "assistant_stream_start":
 		r.stopStatusLocked()
 		if r.stream.active {
@@ -225,10 +249,22 @@ func (r *EventReporter) markActiveLocked(event agent.Event) {
 		return
 	}
 	switch event.Type {
-	case "plan_created", "plan_step_started", "plan_step_completed", "assistant_stream_start", "assistant_stream_delta", "tool_call", "tool_result", "assistant_response", "model_response", "turn_error":
+	case "plan_created", "plan_step_started", "plan_step_completed", "delegate_started", "delegate_completed", "delegate_failed", "assistant_stream_start", "assistant_stream_delta", "tool_call", "tool_result", "assistant_response", "model_response", "turn_error":
 		r.active = true
 		r.onActive()
 	}
+}
+
+func compactReporterPreview(text string, limit int) string {
+	text = strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
+	if text == "" || limit <= 0 {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "..."
 }
 
 func (r *EventReporter) closeStreamLocked() {
