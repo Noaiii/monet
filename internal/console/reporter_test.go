@@ -195,6 +195,8 @@ func TestEventReporterPrintsDelegateLifecycle(t *testing.T) {
 	reporter := NewEventReporter(&out, messages, Theme{})
 	events := []agent.Event{
 		{Type: "delegate_started", Content: "检查仓库结构"},
+		{Type: "delegate_failed", Content: "检查仓库结构", Error: "provider timeout"},
+		{Type: "tool_result", ToolName: "delegate_read_only", Error: "read-only delegate failed: provider timeout"},
 		{Type: "delegate_completed", Content: "Sub-agent summary:\n仓库主要有 cmd/ 和 internal/。"},
 	}
 
@@ -208,7 +210,42 @@ func TestEventReporterPrintsDelegateLifecycle(t *testing.T) {
 	if !bytes.Contains([]byte(rendered), []byte("只读子任务")) {
 		t.Fatalf("expected delegate lifecycle output, got %q", rendered)
 	}
+	if !bytes.Contains([]byte(rendered), []byte(messages.StatusRuntimeError("provider timeout"))) {
+		t.Fatalf("expected delegate failure reason, got %q", rendered)
+	}
 	if !bytes.Contains([]byte(rendered), []byte("已完成")) {
 		t.Fatalf("expected delegate completion output, got %q", rendered)
+	}
+	if bytes.Contains([]byte(rendered), []byte(messages.ToolFailed("delegate_read_only"))) {
+		t.Fatalf("expected delegate tool failure to be deduplicated, got %q", rendered)
+	}
+}
+
+func TestEventReporterPrintsDelegateCancelledWithoutToolFailure(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	reporter := NewEventReporter(&out, messages, Theme{})
+	events := []agent.Event{
+		{Type: "delegate_started", Content: "检查仓库结构"},
+		{Type: "delegate_cancelled", Content: "检查仓库结构"},
+		{Type: "tool_result", ToolName: "delegate_read_only", Error: context.Canceled.Error()},
+	}
+
+	for _, event := range events {
+		if err := reporter.WriteEvent(event); err != nil {
+			t.Fatalf("write event: %v", err)
+		}
+	}
+
+	rendered := out.String()
+	if !bytes.Contains([]byte(rendered), []byte(messages.DelegateCancelled("检查仓库结构"))) {
+		t.Fatalf("expected delegate cancelled output, got %q", rendered)
+	}
+	if bytes.Contains([]byte(rendered), []byte(messages.ToolFailed("delegate_read_only"))) {
+		t.Fatalf("expected cancelled delegate to suppress generic tool failure, got %q", rendered)
 	}
 }

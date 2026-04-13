@@ -65,6 +65,7 @@ type catalog struct {
 	runningDelegate                      func(string) string
 	delegateCompleted                    func(string) string
 	delegateFailed                       func(string) string
+	delegateCancelled                    func(string) string
 	toolFailed                           func(string) string
 	taskFailed                           string
 	failureReason                        func(string) string
@@ -248,6 +249,7 @@ var catalogs = map[string]catalog{
 		runningDelegate:    func(task string) string { return "正在执行只读子任务: " + task },
 		delegateCompleted:  func(summary string) string { return "只读子任务已完成: " + summary },
 		delegateFailed:     func(task string) string { return "只读子任务失败: " + task },
+		delegateCancelled:  func(task string) string { return "只读子任务已取消: " + task },
 		toolFailed:         func(name string) string { return "工具执行失败: " + name },
 		taskFailed:         "本轮执行失败",
 		failureReason: func(reason string) string {
@@ -483,6 +485,7 @@ var catalogs = map[string]catalog{
 		runningDelegate:    func(task string) string { return "Running read-only subtask: " + task },
 		delegateCompleted:  func(summary string) string { return "Read-only subtask completed: " + summary },
 		delegateFailed:     func(task string) string { return "Read-only subtask failed: " + task },
+		delegateCancelled:  func(task string) string { return "Read-only subtask cancelled: " + task },
 		toolFailed:         func(name string) string { return "Tool failed: " + name },
 		taskFailed:         "The current turn failed",
 		failureReason: func(reason string) string {
@@ -853,6 +856,10 @@ func (m Messages) DelegateCompleted(summary string) string {
 
 func (m Messages) DelegateFailed(task string) string {
 	return m.catalog().delegateFailed(task)
+}
+
+func (m Messages) DelegateCancelled(task string) string {
+	return m.catalog().delegateCancelled(task)
 }
 
 func (m Messages) ToolFailed(name string) string {

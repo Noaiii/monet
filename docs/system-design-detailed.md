@@ -73,7 +73,7 @@
 - 子 Agent 默认隔离消息、计划、`task_brief` 和审批状态
 - 当前只显式共享 `skills` 与 `session:*` 级 memoized additions
 - 子 Agent 结果以摘要形式回到父任务，不直接暴露中间工具往返
-- 子任务生命周期通过 `delegate_started / delegate_completed / delegate_failed` 事件回流到根级事件流
+- 子任务生命周期通过 `delegate_started / delegate_completed / delegate_failed / delegate_cancelled` 事件回流到根级事件流
 - 子任务取消当前直接复用父上下文，父任务取消时子任务会一起停止
 
 实现约束：
@@ -279,6 +279,7 @@
 - 交互层会把本地排队中的补充输入和可恢复提示作为展示 hint 注入 `/status`，避免用户误判“输入是否记住”
 - 失败摘要会结合工具类型和错误原因推断“是否未落地任何改动”，降低用户误判
 - reporter 在工具失败后会先输出“当前任务仍在继续”的提示，再恢复等待动画，减少用户对执行状态的误判
+- 委托失败会直接展示失败原因；委托取消不会再被误报为失败，避免和 `/pause`、`/cancel` 的最终结果相互打架
 - 计划模式应复用现有交互输入，不额外引入复杂子界面
 - TaskTracker 会在计划创建、步骤推进和失败时触发恢复 checkpoint，供交互层写入 session runtime state
 - 非交互模式默认避免注入 ANSI 控制符

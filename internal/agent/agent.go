@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -899,6 +900,15 @@ func (s *Session) executeReadOnlyDelegate(ctx context.Context, args json.RawMess
 
 	result, err := childSession.RunTurn(ctx, request.Task)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			s.recordEvent(Event{
+				Type:     "delegate_cancelled",
+				Turn:     s.turn,
+				ToolName: readOnlyDelegateToolName,
+				Content:  request.Task,
+			})
+			return "", err
+		}
 		s.recordEvent(Event{
 			Type:     "delegate_failed",
 			Turn:     s.turn,

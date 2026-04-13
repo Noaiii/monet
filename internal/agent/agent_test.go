@@ -831,8 +831,11 @@ func TestSessionReadOnlyDelegateRespectsCancellation(t *testing.T) {
 		t.Fatalf("expected context cancellation, got %v", err)
 	}
 	types := joinedEventTypes(sink.events)
-	if !strings.Contains(types, "delegate_failed") {
-		t.Fatalf("expected delegate_failed event, got %q", types)
+	if !strings.Contains(types, "delegate_cancelled") {
+		t.Fatalf("expected delegate_cancelled event, got %q", types)
+	}
+	if strings.Contains(types, "delegate_failed") {
+		t.Fatalf("did not expect delegate_failed event on cancellation, got %q", types)
 	}
 }
 

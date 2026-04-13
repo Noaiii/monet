@@ -114,6 +114,12 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 		t.snapshot.ToolName = ""
 		t.snapshot.CurrentStep = event.Content
 		t.snapshot.LastError = event.Error
+	case "delegate_cancelled":
+		t.snapshot.Active = true
+		t.snapshot.Phase = "delegate"
+		t.snapshot.ToolName = ""
+		t.snapshot.CurrentStep = event.Content
+		t.snapshot.LastError = ""
 	case "tool_call":
 		t.snapshot.Active = true
 		t.snapshot.Phase = "tool"

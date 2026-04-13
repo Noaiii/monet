@@ -149,6 +149,9 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.DelegateFailed("检查仓库结构"); got != "只读子任务失败: 检查仓库结构" {
 		t.Fatalf("unexpected delegate failed text: %q", got)
 	}
+	if got := msgs.DelegateCancelled("检查仓库结构"); got != "只读子任务已取消: 检查仓库结构" {
+		t.Fatalf("unexpected delegate cancelled text: %q", got)
+	}
 	if got := msgs.StatusPhaseDelegate(); got != "当前阶段: 正在执行只读子任务" {
 		t.Fatalf("unexpected delegate phase text: %q", got)
 	}

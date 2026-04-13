@@ -113,6 +113,18 @@ func TestTaskTrackerShowsCurrentDelegateTask(t *testing.T) {
 	}
 }
 
+func TestTaskTrackerKeepsDelegatePhaseAfterCancellation(t *testing.T) {
+	tracker := NewTaskTracker()
+	if err := tracker.WriteEvent(agent.Event{Type: "delegate_cancelled", Content: "检查仓库结构"}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	got := tracker.Snapshot()
+	if got.Phase != "delegate" || got.CurrentStep != "检查仓库结构" || got.LastError != "" {
+		t.Fatalf("unexpected cancelled delegate snapshot: %+v", got)
+	}
+}
+
 func TestTaskTrackerKeepsLatestToolFailure(t *testing.T) {
 	tracker := NewTaskTracker()
 	if err := tracker.WriteEvent(agent.Event{Type: "tool_call", ToolName: "read_file"}); err != nil {

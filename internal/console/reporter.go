@@ -24,6 +24,8 @@ type EventReporter struct {
 	stream   streamState
 }
 
+const delegateToolName = "delegate_read_only"
+
 func NewEventReporter(out io.Writer, messages i18n.Messages, theme Theme) *EventReporter {
 	return &EventReporter{
 		out:      out,
@@ -173,8 +175,18 @@ func (r *EventReporter) renderLocked(event agent.Event) error {
 		if _, err := fmt.Fprintln(r.out, r.theme.Warning(r.messages.DelegateFailed(compactReporterPreview(event.Content, 64)))); err != nil {
 			return err
 		}
+		if strings.TrimSpace(event.Error) != "" {
+			if _, err := fmt.Fprintln(r.out, r.theme.Warning(r.messages.StatusRuntimeError(event.Error))); err != nil {
+				return err
+			}
+		}
 		r.startStatusLocked(r.messages.WaitingForResponse(), resumeAnimationDelay)
 		return nil
+	case "delegate_cancelled":
+		r.stopStatusLocked()
+		r.closeStreamLocked()
+		_, err := fmt.Fprintln(r.out, r.theme.Muted(r.messages.DelegateCancelled(compactReporterPreview(event.Content, 64))))
+		return err
 	case "assistant_stream_start":
 		r.stopStatusLocked()
 		if r.stream.active {
@@ -211,6 +223,13 @@ func (r *EventReporter) renderLocked(event agent.Event) error {
 	case "tool_result":
 		r.closeStreamLocked()
 		if event.Error != "" {
+			if suppress, keepWaiting := suppressDelegateToolFailure(event); suppress {
+				r.stopStatusLocked()
+				if keepWaiting {
+					r.startStatusLocked(r.messages.WaitingForResponse(), resumeAnimationDelay)
+				}
+				return nil
+			}
 			r.stopStatusLocked()
 			if err := r.writeFailureLocked(SummarizeFailure(r.messages, event.ToolName, event.Error, event.Content)); err != nil {
 				return err
@@ -249,9 +268,24 @@ func (r *EventReporter) markActiveLocked(event agent.Event) {
 		return
 	}
 	switch event.Type {
-	case "plan_created", "plan_step_started", "plan_step_completed", "delegate_started", "delegate_completed", "delegate_failed", "assistant_stream_start", "assistant_stream_delta", "tool_call", "tool_result", "assistant_response", "model_response", "turn_error":
+	case "plan_created", "plan_step_started", "plan_step_completed", "delegate_started", "delegate_completed", "delegate_failed", "delegate_cancelled", "assistant_stream_start", "assistant_stream_delta", "tool_call", "tool_result", "assistant_response", "model_response", "turn_error":
 		r.active = true
 		r.onActive()
+	}
+}
+
+func suppressDelegateToolFailure(event agent.Event) (suppress bool, keepWaiting bool) {
+	if strings.TrimSpace(event.ToolName) != delegateToolName || strings.TrimSpace(event.Error) == "" {
+		return false, false
+	}
+	lower := strings.ToLower(strings.TrimSpace(event.Error))
+	switch {
+	case lower == context.Canceled.Error():
+		return true, false
+	case strings.HasPrefix(lower, "read-only delegate failed:"):
+		return true, true
+	default:
+		return false, false
 	}
 }
 
