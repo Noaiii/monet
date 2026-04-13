@@ -304,6 +304,7 @@
 - `/status` 会展示 context waterline、估算上下文体积变化和最近一次整理影响，帮助用户理解为什么上下文被压缩或裁剪
 - `stable facts` 进入 memoized prompt 区，而 `task_brief` 仍保持在 volatile 区，显式区分“长期偏好”与“当前任务态”
 - `/status` 现可识别“只读子任务进行中”阶段，并展示当前子任务目标，避免长任务委托期间状态失真
+- `/status` 会显示最近一次运行中错误的瞬时快照，减少用户在长任务里来回翻日志定位失败点
 - 新一轮开始前会先清掉旧的 blocker 风险，避免状态页在重试时继续显示上一次失败原因
 - `/status` 与失败提示都会显示恢复边界，明确 `/continue` 会从哪一步或哪条请求开始
 - runtime state 会额外保存 recovery preference，用于在重启后仍明确推荐 `/continue` 或 `/retry`

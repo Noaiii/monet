@@ -119,6 +119,14 @@ func (t *TaskTracker) WriteEvent(event agent.Event) error {
 		t.snapshot.Phase = "tool"
 		t.snapshot.ToolName = event.ToolName
 		t.snapshot.LastError = ""
+	case "tool_result":
+		if strings.TrimSpace(event.Error) == "" {
+			break
+		}
+		t.snapshot.Active = true
+		t.snapshot.Phase = "tool"
+		t.snapshot.ToolName = event.ToolName
+		t.snapshot.LastError = event.Error
 	case "model_response":
 		t.snapshot.Active = true
 		t.snapshot.Phase = "model"

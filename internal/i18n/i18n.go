@@ -113,6 +113,7 @@ type catalog struct {
 	statusTaskDecision                   func(string) string
 	statusTaskProgress                   func(string) string
 	statusTaskRisk                       func(string) string
+	statusRuntimeError                   func(string) string
 	statusTaskNextStep                   func(string) string
 	statusPhaseWaitingModel              string
 	statusPhasePlanning                  string
@@ -326,6 +327,7 @@ var catalogs = map[string]catalog{
 		statusTaskDecision:      func(decision string) string { return "最近决策: " + decision },
 		statusTaskProgress:      func(progress string) string { return "最近进展: " + progress },
 		statusTaskRisk:          func(risk string) string { return "当前阻塞: " + risk },
+		statusRuntimeError:      func(reason string) string { return "当前运行错误: " + reason },
 		statusTaskNextStep:      func(next string) string { return "下一步: " + next },
 		statusPhaseWaitingModel: "当前阶段: 正在等待模型响应",
 		statusPhasePlanning:     "当前阶段: 正在生成或调整计划",
@@ -551,6 +553,7 @@ var catalogs = map[string]catalog{
 		statusTaskDecision:      func(decision string) string { return "Latest decision: " + decision },
 		statusTaskProgress:      func(progress string) string { return "Latest progress: " + progress },
 		statusTaskRisk:          func(risk string) string { return "Current blocker: " + risk },
+		statusRuntimeError:      func(reason string) string { return "Current runtime error: " + reason },
 		statusTaskNextStep:      func(next string) string { return "Next step: " + next },
 		statusPhaseWaitingModel: "Current phase: waiting for the model response",
 		statusPhasePlanning:     "Current phase: generating or revising the plan",
@@ -1019,6 +1022,10 @@ func (m Messages) StatusTaskProgress(progress string) string {
 
 func (m Messages) StatusTaskRisk(risk string) string {
 	return m.catalog().statusTaskRisk(risk)
+}
+
+func (m Messages) StatusRuntimeError(reason string) string {
+	return m.catalog().statusRuntimeError(reason)
 }
 
 func (m Messages) StatusTaskNextStep(next string) string {

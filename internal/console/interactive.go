@@ -1140,6 +1140,9 @@ func printActiveStatus(out io.Writer, messages i18n.Messages, theme Theme, brief
 	if snapshot.Phase == "delegate" && strings.TrimSpace(snapshot.CurrentStep) != "" {
 		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentDelegate(snapshot.CurrentStep)))
 	}
+	if runtimeErr := strings.TrimSpace(snapshot.LastError); runtimeErr != "" {
+		fmt.Fprintln(out, theme.Warning(messages.StatusRuntimeError(runtimeErr)))
+	}
 	if snapshot.PlanIndex > 0 && snapshot.PlanTotal > 0 && strings.TrimSpace(snapshot.CurrentStep) != "" {
 		fmt.Fprintln(out, theme.Muted(messages.StatusCurrentStep(snapshot.PlanIndex, snapshot.PlanTotal, snapshot.CurrentStep)))
 	}

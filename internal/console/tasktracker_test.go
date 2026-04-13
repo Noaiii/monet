@@ -112,3 +112,18 @@ func TestTaskTrackerShowsCurrentDelegateTask(t *testing.T) {
 		t.Fatalf("unexpected delegate snapshot: %+v", got)
 	}
 }
+
+func TestTaskTrackerKeepsLatestToolFailure(t *testing.T) {
+	tracker := NewTaskTracker()
+	if err := tracker.WriteEvent(agent.Event{Type: "tool_call", ToolName: "read_file"}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+	if err := tracker.WriteEvent(agent.Event{Type: "tool_result", ToolName: "read_file", Error: "permission denied"}); err != nil {
+		t.Fatalf("write event: %v", err)
+	}
+
+	got := tracker.Snapshot()
+	if got.Phase != "tool" || got.ToolName != "read_file" || got.LastError != "permission denied" {
+		t.Fatalf("unexpected tool failure snapshot: %+v", got)
+	}
+}

@@ -375,7 +375,8 @@ func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
 			{Content: "恢复后第一轮完成"},
 			{Content: "第二轮完成"},
 		},
-		requestStarted: make(chan int, 4),
+		requestStarted:  make(chan int, 4),
+		requestFinished: make(chan int, 4),
 	}
 	runner := agent.New(agent.Config{
 		RootDir:  ".",
@@ -405,9 +406,8 @@ func TestRunInteractivePausePreservesQueuedInputForContinue(t *testing.T) {
 		source.Append("/pause\n")
 		time.Sleep(200 * time.Millisecond)
 		source.Append("/continue\n")
-		<-client.requestStarted
-		<-client.requestStarted
-		time.Sleep(250 * time.Millisecond)
+		waitForRequestCount(client.requestFinished, 2)
+		waitForRequestCount(client.requestFinished, 3)
 		source.Close()
 	}()
 
@@ -500,6 +500,25 @@ func TestPrintActiveStatusShowsDelegateTask(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), messages.StatusCurrentDelegate("检查仓库结构")) {
 		t.Fatalf("missing delegate task in %q", out.String())
+	}
+}
+
+func TestPrintActiveStatusShowsRuntimeError(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	var out bytes.Buffer
+	printActiveStatus(&out, messages, Theme{}, nil, nil, TaskSnapshot{
+		Active:    true,
+		Phase:     "tool",
+		ToolName:  "read_file",
+		LastError: "permission denied",
+	}, llm.Usage{}, workspaceStatusForTest(), nil, statusDisplayHints{})
+
+	if !strings.Contains(out.String(), messages.StatusRuntimeError("permission denied")) {
+		t.Fatalf("missing runtime error in %q", out.String())
 	}
 }
 
@@ -662,11 +681,12 @@ func TestHandlePlanCommandRecordsUserDecision(t *testing.T) {
 }
 
 type interactiveStubClient struct {
-	delay          time.Duration
-	responses      []llm.Response
-	requestStarted chan int
-	mu             sync.Mutex
-	requests       []llm.Request
+	delay           time.Duration
+	responses       []llm.Response
+	requestStarted  chan int
+	requestFinished chan int
+	mu              sync.Mutex
+	requests        []llm.Request
 }
 
 func (c *interactiveStubClient) Create(ctx context.Context, req llm.Request) (llm.Response, error) {
@@ -697,6 +717,9 @@ func (c *interactiveStubClient) create(ctx context.Context, req llm.Request) (ll
 
 	resp := c.responses[0]
 	c.responses = c.responses[1:]
+	if c.requestFinished != nil {
+		c.requestFinished <- requestCount
+	}
 	return resp, nil
 }
 
@@ -751,4 +774,12 @@ func (r *scriptedReader) Read(p []byte) (int, error) {
 
 func workspaceStatusForTest() workspace.GitStatus {
 	return workspace.GitStatus{}
+}
+
+func waitForRequestCount(ch <-chan int, target int) {
+	for {
+		if <-ch == target {
+			return
+		}
+	}
 }

@@ -143,6 +143,9 @@ func TestMessagesUseCatalogForParameterizedText(t *testing.T) {
 	if got := msgs.StatusCurrentDelegate("检查仓库结构"); got != "当前子任务: 检查仓库结构" {
 		t.Fatalf("unexpected current delegate text: %q", got)
 	}
+	if got := msgs.StatusRuntimeError("permission denied"); got != "当前运行错误: permission denied" {
+		t.Fatalf("unexpected runtime error text: %q", got)
+	}
 	if got := msgs.StatusPhasePlanStep(); got != "当前阶段: 正在执行计划步骤" {
 		t.Fatalf("unexpected plan step phase text: %q", got)
 	}
