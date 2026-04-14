@@ -676,6 +676,13 @@ func applyHunks(original []string, hunks []patchHunk) ([]string, error) {
 			return nil, err
 		}
 
+		// Some model-generated patches collapse whitespace-only context lines to a
+		// plain blank line. Match those hunks locally, but preserve the original
+		// file bytes for context lines so near-correct patches do not churn
+		// unrelated whitespace.
+		matchedBlock := original[match : match+len(oldBlock)]
+		newBlock = buildReplacementBlock(hunk, matchedBlock)
+
 		out = append(out, original[cursor:match]...)
 		out = append(out, newBlock...)
 		cursor = match + len(oldBlock)
@@ -702,6 +709,36 @@ func blocksFromHunk(hunk patchHunk) ([]string, []string) {
 	}
 
 	return oldBlock, newBlock
+}
+
+func buildReplacementBlock(hunk patchHunk, matchedOldBlock []string) []string {
+	var newBlock []string
+	oldIndex := 0
+
+	for _, line := range hunk.Lines {
+		switch line.Kind {
+		case ' ':
+			if oldIndex < len(matchedOldBlock) {
+				newBlock = append(newBlock, preserveContextLine(line.Text, matchedOldBlock[oldIndex]))
+			} else {
+				newBlock = append(newBlock, line.Text)
+			}
+			oldIndex++
+		case '-':
+			oldIndex++
+		case '+':
+			newBlock = append(newBlock, line.Text)
+		}
+	}
+
+	return newBlock
+}
+
+func preserveContextLine(patchLine, originalLine string) string {
+	if linesMatchForHunk(patchLine, originalLine) {
+		return originalLine
+	}
+	return patchLine
 }
 
 func findUniqueMatch(lines, block []string, cursor int) (int, error) {
@@ -749,11 +786,22 @@ func equalBlock(a, b []string) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !linesMatchForHunk(a[i], b[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+func linesMatchForHunk(actual, expected string) bool {
+	if actual == expected {
+		return true
+	}
+	return isWhitespaceOnlyLine(actual) && isWhitespaceOnlyLine(expected)
+}
+
+func isWhitespaceOnlyLine(line string) bool {
+	return strings.TrimSpace(line) == ""
 }
 
 func splitPatchLines(raw string) []string {

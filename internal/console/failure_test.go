@@ -33,3 +33,18 @@ func TestSummarizeFailureLocalizesProviderStreamTimeout(t *testing.T) {
 		t.Fatalf("expected provider retry suggestion, got %q", summary.Suggestion)
 	}
 }
+
+func TestSummarizeFailureMarksApplyPatchContextMissAsNoChanges(t *testing.T) {
+	messages, err := i18n.New("zh")
+	if err != nil {
+		t.Fatalf("new messages: %v", err)
+	}
+
+	summary := SummarizeFailure(messages, "apply_patch", "tank_game.html: hunk context was not found", "")
+	if !strings.Contains(summary.Progress, messages.FailureNoWorkspaceChanges()) {
+		t.Fatalf("expected no-change progress hint, got %q", summary.Progress)
+	}
+	if !strings.Contains(summary.Suggestion, messages.SuggestionInspectAndRetry("apply_patch")) {
+		t.Fatalf("expected inspect-and-retry suggestion, got %q", summary.Suggestion)
+	}
+}

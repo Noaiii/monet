@@ -300,3 +300,68 @@ func TestApplyPatchNormalizesMoveDirectiveHeader(t *testing.T) {
 		t.Fatalf("unexpected moved content: %q", string(got))
 	}
 }
+
+func TestApplyPatchMatchesWhitespaceOnlyContextLines(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "demo.txt")
+	if err := os.WriteFile(target, []byte("alpha\n    \nbeta\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	tool := NewApplyPatchTool(root)
+	args, err := json.Marshal(map[string]any{
+		"patch": strings.Join([]string{
+			"*** Begin Patch",
+			"*** Update File: demo.txt",
+			"@@",
+			" alpha",
+			" ",
+			"-beta",
+			"+gamma",
+			"*** End Patch",
+		}, "\n"),
+	})
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+
+	if _, err := tool.Call(context.Background(), args); err != nil {
+		t.Fatalf("apply patch: %v", err)
+	}
+
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("read file: %v", err)
+	}
+	if string(got) != "alpha\n    \ngamma\n" {
+		t.Fatalf("unexpected content: %q", string(got))
+	}
+}
+
+func TestApplyPatchDoesNotRelaxIndentedNonBlankContext(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "demo.txt")
+	if err := os.WriteFile(target, []byte("alpha\n    beta\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	tool := NewApplyPatchTool(root)
+	args, err := json.Marshal(map[string]any{
+		"patch": strings.Join([]string{
+			"*** Begin Patch",
+			"*** Update File: demo.txt",
+			"@@",
+			" alpha",
+			"-beta",
+			"+gamma",
+			"*** End Patch",
+		}, "\n"),
+	})
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+
+	if _, err := tool.Call(context.Background(), args); err == nil {
+		t.Fatal("expected mismatched non-blank indentation to fail")
+	}
+}

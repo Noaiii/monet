@@ -49,6 +49,8 @@ func suggestionFor(messages i18n.Messages, toolName, reason string) string {
 	switch {
 	case strings.Contains(lower, "decode args"):
 		return messages.SuggestionMalformedToolArguments()
+	case toolName == "apply_patch" && strings.Contains(lower, "hunk context"):
+		return messages.SuggestionInspectAndRetry(toolName)
 	case toolName == "apply_patch" && (strings.Contains(lower, "patch") || strings.Contains(lower, "hunk") || strings.Contains(lower, "add file") || strings.Contains(lower, "update file")):
 		return messages.SuggestionRegeneratePatch()
 	case strings.Contains(lower, "maximum step count exceeded"):
@@ -99,6 +101,7 @@ func patchFailureChangedNothing(reason string) bool {
 		strings.Contains(lower, "patch must start with") ||
 		strings.Contains(lower, "patch is empty") ||
 		strings.Contains(lower, "patch does not contain any actions") ||
+		strings.Contains(lower, "hunk context ") ||
 		strings.Contains(lower, "missing *** end patch") ||
 		strings.Contains(lower, "unexpected patch line") ||
 		strings.Contains(lower, "invalid hunk line") ||

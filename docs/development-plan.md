@@ -24,6 +24,7 @@
 - `-prompt` 与 stdin 单次执行
 - OpenAI-compatible provider 接入
 - 文件读取、搜索、补丁编辑
+- `apply_patch` 对 whitespace-only 空行差异的近似正确 hunk 做本地兜底匹配
 - shell 执行
 - Git 状态、Diff、Add、Commit
 - 审批流
@@ -482,6 +483,7 @@
 - 已把默认审批、动态额外确认和直接拒绝收敛到统一判定链路
 - 已在同一轮内对重复的被拒请求做熔断，避免模型反复撞同一堵墙
 - 已让只读子任务工具集改为基于工具元数据筛选，减少硬编码工具名单
+- 已让 `apply_patch` 在 whitespace-only 空行不一致时做窄范围本地兜底匹配，并保留原文件对应空白行内容，降低近似正确补丁的用户可见失败率
 
 ### Iteration E2：配置来源信任边界
 

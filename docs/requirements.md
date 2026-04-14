@@ -220,6 +220,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 默认工作区 session 文件
 - 本地 task log
 - 工作区内文件读取、搜索、补丁修改
+- `apply_patch` 会对 whitespace-only 空行差异导致的近似正确 hunk 做本地兜底匹配，减少用户可见失败
 - 可选 shell 执行
 - Git 状态、Diff、Add、Commit
 - PR 摘要辅助
@@ -307,6 +308,7 @@ echo "帮我总结这个仓库" | ./monet ...
 - 允许列目录、读文件、搜索文本
 - 使用 patch-based editing
 - 对常见的近似正确 `apply_patch` 参数做本地修复，例如 `Add File` 缺少 `+` 前缀或补丁被包在不完整 JSON 中
+- 对仅因 whitespace-only 空行差异导致的 hunk 匹配失败做本地兜底，避免用户反复看到可恢复的 patch miss
 - 对越界路径、二进制文件和歧义 patch 做保护
 - 对 `.git/`、`.monet/` 等工作区控制路径默认拒绝模型直接读取、编辑或暂存
 - 当读取或修改 `.env`、证书、私钥等敏感路径时，需要额外确认，而不是默默继续
